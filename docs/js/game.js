@@ -1,5 +1,5 @@
 // The live game screen: polling, clocks, bot turns, move list and review.
-import { api, loadModes, modeById, modeName, onSession, getSession, updateAccount, customFen, rememberFen } from './api.js';
+import { api, loadModes, modeById, modeName, onSession, getSession, updateAccount, customFen, rememberFen, lastSearch, POOL_NAME } from './api.js';
 import { h, fill, piece, avatar, icon, boardDialog, toast, showError, confirmDialog, copyText, cap, plural, sound, isMuted, setMuted } from './ui.js';
 import { positionAt, parseMove, resultText } from './chess.js';
 import { Board } from './board.js';
@@ -35,7 +35,7 @@ export function gamePage(root, id, { navigate, setTitle }) {
     if (grew && isLive()) ply = null;
     if (ended) sound('end'); else if (grew) { const m = next.history.at(-1); if (m.color !== next.you) sound(next.check ? 'check' : m.capture ? 'capture' : 'move'); }
     if (game.status !== 'active') premove = null;
-    if (ended && game.ratingChange?.[game.you]) updateAccount({ rating: game.ratingChange[game.you].after });
+    if (ended && game.ratingChange?.[game.you]) updateAccount({ [game.pool === 'mod' ? 'modRating' : 'rating']: game.ratingChange[game.you].after });
     render(animate && !first); if (ended) gameOver();
     if (premove && game.humanCanMove) {
       const want = premove, uci = game.legalMoves.map(parseMove).filter(m => m?.from === want.from && m.to === want.to); premove = null;
@@ -170,7 +170,7 @@ export function gamePage(root, id, { navigate, setTitle }) {
   const meter = (label, value, max, note) => h('div', { class: 'meter' }, h('div', {}, h('span', {}, label), h('b', {}, String(value))), h('i', {}, h('u', { style: { width: Math.max(1, Math.min(100, value / max * 100)) + '%' } })), note && h('p', {}, note));
   function paintInfo() {
     const g = game, m = modeById(g.mode), s = g.botState, out = [], act = g.history.findLast?.(x => x.botAction)?.botAction;
-    fill(side, scene(g.mode), h('div', {}, h('h1', {}, modeName(g.mode)), h('p', {}, m?.description), h('p', { class: 'facts' }, [g.settings.timeSeconds ? Math.round(g.settings.timeSeconds / 6) / 10 + ' min + ' + g.settings.incrementSeconds + ' s' : 'No clock', g.rated ? 'rated' : placed() ? 'placement game ' + (g.placement + 1) + ' of 3' : 'unrated'].join(', '))));
+    fill(side, scene(g.mode), h('div', {}, h('h1', {}, modeName(g.mode)), h('p', {}, m?.description), h('p', { class: 'facts' }, [g.settings.timeSeconds ? Math.round(g.settings.timeSeconds / 6) / 10 + ' min + ' + g.settings.incrementSeconds + ' s' : 'No clock', g.rated ? 'rated, ' + POOL_NAME[g.pool] : placed() ? 'placement game ' + (g.placement + 1) + ' of 3' : 'unrated'].join(', '))));
     if (g.status === 'waiting') {
       const link = location.href.split('#')[0] + '#/join/' + g.code;
       out.push(h('div', { class: 'invite' }, h('h2', {}, 'Invite your opponent'), h('p', {}, 'Send the link, or read them the code. The game starts when they join.'), h('output', { class: 'code' }, g.code), h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', onclick: () => copyText(link, 'Invite link') }, 'Copy link'), h('button', { class: 'btn', type: 'button', onclick: () => copyText(g.code, 'Code') }, 'Copy code'), navigator.share && h('button', { class: 'btn', type: 'button', onclick: () => navigator.share({ title: 'UnrealChess: ' + modeName(g.mode), url: link }).catch(() => {}) }, 'Share'))));
@@ -218,12 +218,12 @@ export function gamePage(root, id, { navigate, setTitle }) {
     const title = g.reason === 'cancelled' ? 'Game stopped' : !g.winner ? 'Draw' : g.you ? (g.you === g.winner ? 'You won' : 'You lost') : cap(g.winner) + ' wins';
     over.hidden = false;
     fill(over, h('div', { class: 'over-card ' + (g.winner && g.you === g.winner ? 'won' : ''), role: 'dialog', 'aria-label': title }, h('button', { class: 'btn plain x', type: 'button', 'aria-label': 'Close result', onclick: close }, icon('close')), g.winner && piece(g.winner, 'king'), h('h2', {}, title), h('p', {}, g.reason === 'cancelled' ? 'No winner.' : cut > 0 ? cap(text.slice(cut + 6)) : cap(text.replace(/^Draw: /, ''))),
-      change && h('p', { class: 'swing' }, h('span', {}, 'Rating '), h('b', {}, String(change.after)), h('em', { class: change.change < 0 ? 'down' : '' }, signed(change.change))),
+      change && h('p', { class: 'swing' }, h('span', {}, POOL_NAME[g.pool]), h('b', {}, String(change.after)), h('em', { class: change.change < 0 ? 'down' : '' }, signed(change.change))),
       placed() ? nextLink('btn primary big') : [g.history.length > 0 && h('button', { class: 'btn primary big', type: 'button', onclick: () => { close(); openReview(); } }, 'Review game'), h('div', { class: 'row' }, nextLink('btn') || h('button', { class: 'btn', type: 'button', onclick: again }, 'Play again'), !g.rated && h('a', { class: 'btn', href: '#/modes' }, 'New mode'))]));
   }
   const early = () => game.rated && game.history.length < 2;
   // Placement and rated games lead on to the next step, not to a rematch with the same settings.
-  const nextLink = cls => placed() ? h('a', { class: cls, href: '#/placement' }, 'Continue placement') : game.rated ? h('a', { class: cls, href: '#/online/' + game.settings.timeSeconds / 60 + '+' + game.settings.incrementSeconds }, 'Find a new opponent') : null;
+  const nextLink = cls => placed() ? h('a', { class: cls, href: '#/placement' }, 'Continue placement') : game.rated ? h('a', { class: cls, href: '#/online/' + (game.pool === 'mod' ? (lastSearch.mode && lastSearch.mode !== 'standard' ? lastSearch.mode : game.mode) + '/' : '') + game.settings.timeSeconds / 60 + '+' + game.settings.incrementSeconds }, 'Find a new opponent') : null;
   async function resign() {
     const waiting = game.status === 'waiting', stop = game.kind === 'bots' || game.boardSize === 14;
     const ok = await confirmDialog(waiting ? 'Cancel this invite?' : stop ? 'Stop this game?' : early() ? 'Cancel this game?' : 'Resign this game?', waiting ? 'The code will stop working.' : stop ? 'It ends without a winner.' : early() ? 'Your rating will not change.' : placed() ? 'It counts as a loss in your placement.' : 'Your opponent wins.', waiting ? 'Cancel invite' : stop ? 'Stop game' : early() ? 'Cancel game' : 'Resign');

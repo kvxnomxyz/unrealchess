@@ -95,6 +95,10 @@ export function loadModes(retry = false) {
 export const modeById = id => modes?.modes.find(m => m.id === id);
 export const modeName = id => modeById(id)?.name || id;
 
+// What the last online search asked for, so "Find a new opponent" can repeat it.
+export const lastSearch = { mode: null };
+export const POOL_NAME = { regular: 'Regular ELO', mod: 'Mod ELO' };
+
 // A custom start position is not marked in the game record, so remember it for rematches in this tab.
 export const rememberFen = (id, fen) => { try { sessionStorage.setItem('fen:' + id, fen); } catch { /* ignore */ } };
 export const customFen = id => { try { return sessionStorage.getItem('fen:' + id); } catch { return null; } };

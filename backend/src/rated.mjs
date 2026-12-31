@@ -1,6 +1,9 @@
 // Rating maths for matchmaking and placement. Pure functions; the Worker owns all storage.
 export const PLACEMENT_ELO=[300,550,900];
 export const RATED_CLOCKS={'3+2':[180,2],'10+0':[600,0],'15+10':[900,10]};
+// Regular ELO covers Classic Chess; Mod ELO covers every other two-player mode.
+export const poolOf=mode=>mode==='standard'?'regular':'mod';
+export const ANY_MOD='mod';
 export const RATING_FLOOR=100,PLACEMENT_CAP=1600;
 export const FIRST_MOVE_MS=30000;
 export const expectedScore=(own,other)=>1/(1+10**((other-own)/400));

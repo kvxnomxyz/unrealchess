@@ -148,3 +148,9 @@ Game views add `rated`, `placement` (0 to 2 or null), `ratingChange` (`{white:{b
 The range starts at 100 points, grows by 10 a second up to 600 and opens to everyone after 90 seconds. It must suit both players. Ratings use Elo with K 64 for the first 10 games, 32 up to 30, then 20, and never drop below 100.
 
 Placement turns the average loss per move into an estimate, then weighs it against the three results (`src/rated.mjs`). It is capped at 1600. Bot moves and reviews come from the browser, so a cheater can inflate a placement; rated results between players correct it.
+
+### Two ratings (v0.8.0)
+
+`account.rating` is the Regular ELO (Classic Chess) and `account.modRating` the Mod ELO (every other two-player mode). Both start at the placement result and then move separately, each with its own game count. `GET /v1/placement` adds `rating.mod` with the same fields as the regular rating.
+
+`POST /v1/matchmaking` takes an optional `mode`: `standard` (default), the ID of a mode with `human: true`, or `mod` for any mod. `mod` pairs with someone who chose a specific mod and plays their mode, or draws a random mod when both chose `mod`. Classic and mod searches never mix. Game views add `pool` (`regular` or `mod`); in those games `players.*.rating` and `ratingChange` belong to that pool.

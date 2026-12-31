@@ -9,7 +9,7 @@ const root = document.getElementById('app'), account = document.getElementById('
 const setTitle = t => { document.title = t ? t + ' | UnrealChess' : 'UnrealChess: chess, but not as you know it'; };
 const ROUTES = [
   [/^\/?$/, homePage, ''], [/^\/modes$/, modesPage, 'Modes'], [/^\/play\/([a-z0-9-]+)$/, setupPage, 'New game'], [/^\/game\/([a-f0-9-]{36})$/, gamePage, 'Game'],
-  [/^\/join\/([A-Fa-f0-9]{12})$/, joinPage, 'Join a game'], [/^\/placement$/, placementPage, 'Placement'], [/^\/online(?:\/(\d+\+\d+))?$/, onlinePage, 'Play online'], [/^\/games$/, gamesPage, 'My games'], [/^\/profile$/, profilePage, 'Profile'], [/^\/about$/, aboutPage, 'About'], [/^\/admin$/, adminPage, 'Fair play']
+  [/^\/join\/([A-Fa-f0-9]{12})$/, joinPage, 'Join a game'], [/^\/placement$/, placementPage, 'Placement'], [/^\/online(?:\/((?:[a-z0-9-]+\/)?\d+\+\d+|[a-z0-9-]+))?$/, onlinePage, 'Play online'], [/^\/games$/, gamesPage, 'My games'], [/^\/profile$/, profilePage, 'Profile'], [/^\/about$/, aboutPage, 'About'], [/^\/admin$/, adminPage, 'Fair play']
 ];
 export function navigate(hash, replace = false) {
   if (replace) { history.replaceState(null, '', hash); route(); } else if (location.hash === hash) route(); else location.hash = hash;

@@ -170,3 +170,6 @@ body:not([data-view=home]) #toasts{inset:.7rem auto auto 50%;translate:-50% 0;wi
 .swing{display:flex;gap:.5rem;align-items:baseline}.swing b{font:800 1.5rem/1 var(--display);color:var(--text)}.swing em{font-style:normal;font-weight:700;color:var(--lime)}.swing em.down{color:#ff8a70}
 .placement .lead{margin-top:.7rem;max-width:44rem}.top nav a:first-letter{text-transform:uppercase}.top nav a[href="#/online"]{display:inline-block}
 @media(max-width:600px){.top nav .wide{display:none}}
+.pools button{display:grid;gap:.1rem;justify-items:center;padding:.6rem .3rem}.pools span{font-size:.92rem;font-variant-numeric:tabular-nums;opacity:.8}.searching>b{font-size:1.05rem}
+.elos{display:flex;gap:2rem;margin:.4rem 0 1rem}.elos div{display:grid}.elos dt{font-weight:600}.elos dd{margin:0;font:800 2.2rem/1.15 var(--display);color:var(--lime)}.elos span{color:var(--soft);font-size:.9rem}
+.tabs button[aria-pressed=true],.tabs button[aria-pressed=true]:hover{background:var(--text);color:var(--bg)}

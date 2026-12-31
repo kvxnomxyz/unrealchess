@@ -40,6 +40,21 @@ assert.equal(g.winner,'black');assert.deepEqual([g.ratingChange.white.change,g.r
 await Promise.all([W,B,W,B].map(p=>api('/v1/games/'+g.id,'GET',undefined,p.token)));
 const [sw,sb]=await Promise.all([W,B].map(p=>api('/v1/placement','GET',undefined,p.token)));assert.deepEqual([sw.rating.rating,sw.rating.losses,sw.rating.games],[ra-32,1,1]);assert.deepEqual([sb.rating.rating,sb.rating.wins,sb.rating.games],[ra+32,1,1]);
 // Leaving before both sides moved costs nothing.
+// Mod ELO is separate: it starts from placement and only mod games move it.
+const mod=(p,mode,clock='10+0')=>api('/v1/matchmaking','POST',{clock,mode},p.token);
+for(const mode of ['materialfish','four-player','nope','__proto__',7])await api('/v1/matchmaking','POST',{clock:'10+0',mode},W.token,400);
+assert.equal((await mm(W)).status,'searching');assert.equal((await mod(B,'mod')).status,'searching','classic and mod never mix');
+assert.equal((await mod(W,'atomic')).gameId!==undefined,true,'any mod accepts a chosen mod');
+let mg=await api('/v1/games/'+(await mod(B,'mod')).gameId,'GET',undefined,W.token);assert.equal(mg.mode,'atomic');assert.equal(mg.pool,'mod');assert.deepEqual([mg.players.white.rating,mg.players.black.rating],[ra,ra]);
+const me=async p=>(await api('/v1/me','GET',undefined,p.token)).account,before=await Promise.all([W,B].map(me));
+for(let i=0;i<2;i++)mg=await api('/v1/games/'+mg.id+'/move','POST',{uci:['e2e4','e7e5'][i],revision:mg.revision},((mg.turn===(await api('/v1/games/'+mg.id,'GET',undefined,W.token)).you)?W:B).token);
+mg=await api('/v1/games/'+mg.id+'/resign','POST',{revision:mg.revision},W.token);const after=await Promise.all([W,B].map(me));
+assert.deepEqual(after.map((x,i)=>x.modRating-before[i].modRating),[-32,32]);assert.deepEqual(after.map(x=>x.rating),before.map(x=>x.rating),'Regular ELO untouched');
+const ps=await api('/v1/placement','GET',undefined,W.token);assert.deepEqual([ps.rating.mod.games,ps.rating.mod.losses,ps.rating.games],[1,1,1]);
+// Two different chosen mods wait; two "any" searches get a random mod.
+assert.equal((await mod(W,'atomic')).status,'searching');assert.equal((await mod(B,'horde')).status,'searching');assert.equal((await mod(W,'mod')).status,'matched');
+mg=await api('/v1/games/'+(await mod(B,'horde')).gameId,'GET',undefined,B.token);assert.equal(mg.mode,'horde');await api('/v1/games/'+mg.id+'/resign','POST',{revision:mg.revision},B.token);
+await mod(W,'mod');mg=await api('/v1/games/'+(await mod(B,'mod')).gameId,'GET',undefined,B.token);assert.notEqual(mg.mode,'standard');await api('/v1/games/'+mg.id+'/resign','POST',{revision:mg.revision},B.token);
 await mm(W);let n=await mm(B);assert.equal(n.status,'matched');g=await api('/v1/games/'+n.gameId,'GET',undefined,W.token);assert.notEqual(g.id,x.gameId);
 g=await api('/v1/games/'+g.id+'/resign','POST',{revision:g.revision},W.token);assert.equal(g.reason,'cancelled');assert.equal(g.ratingChange,null);
 // Cancelling while matched hands back the game; a no-show is cancelled after the first-move limit.

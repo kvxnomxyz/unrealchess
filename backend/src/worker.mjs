@@ -6,9 +6,9 @@ import {analyseTiming,validEngineCheck,FLAG_SCORE} from './anticheat.mjs';
 import {normalizeReview} from './review.mjs';
 import {validProvider,normalizeUsername,fetchRatings} from './ratings.mjs';
 import {settingsFields,defaultsFor,validateSettings,botSeats,supportedKind,botStrength,newClocks,elapsedClocks} from './settings.mjs';
-import {PLACEMENT_ELO,RATED_CLOCKS,FIRST_MOVE_MS,ratingChange,searchRange,placementLoss,placementRating} from './rated.mjs';
+import {poolOf,ANY_MOD,PLACEMENT_ELO,RATED_CLOCKS,FIRST_MOVE_MS,ratingChange,searchRange,placementLoss,placementRating} from './rated.mjs';
 
-const API='0.7.0', DAY=86400000;
+const API='0.8.0', DAY=86400000;
 class HttpError extends Error{constructor(status,code,message){super(message);this.status=status;this.code=code;}}
 const bad=(status,code,message)=>{throw new HttpError(status,code,message)}
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -17,7 +17,7 @@ const rows=async(db,sql,...args)=>(await db.prepare(sql).bind(...args).all()).re
 const exec=(db,sql,...args)=>db.prepare(sql).bind(...args).run();
 const changes=r=>r.meta?.changes??0;
 const now=()=>Date.now();
-const accountView=a=>({id:a.id,username:a.username,guest:!!a.guest,avatarUrl:a.avatar_id?'/v1/avatars/'+a.id:null,rating:a.rating??null,...(a.is_admin?{admin:true}:{})});
+const accountView=a=>({id:a.id,username:a.username,guest:!!a.guest,avatarUrl:a.avatar_id?'/v1/avatars/'+a.id:null,rating:a.rating??null,modRating:a.mod_rating??null,...(a.is_admin?{admin:true}:{})});
 const banned=()=>bad(403,'banned','This account has been banned for unfair play.');
 function originAllowed(req,env){const o=req.headers.get('Origin');return !o||String(env.ALLOWED_ORIGINS||'').split(',').map(s=>s.trim()).includes(o)}
 function cors(req,res){const o=req.headers.get('Origin');if(o){res.headers.set('Access-Control-Allow-Origin',o);res.headers.append('Vary','Origin');}res.headers.set('Access-Control-Allow-Methods','GET,POST,PUT,DELETE,OPTIONS');res.headers.set('Access-Control-Allow-Headers','Content-Type,Authorization');res.headers.set('Access-Control-Max-Age','600');return res}
@@ -25,7 +25,7 @@ async function boundedBody(req,max=16384){const len=req.headers.get('content-len
 async function body(req,max=16384){if(!(req.headers.get('Content-Type')||'').toLowerCase().startsWith('application/json'))bad(415,'content_type','Use application/json.');const bytes=await boundedBody(req,max);try{const v=JSON.parse(new TextDecoder().decode(bytes));if(!v||typeof v!=='object'||Array.isArray(v))throw Error();return v}catch{bad(400,'invalid_json','Expected a JSON object.')}}
 async function rate(env,key,limit,windowMs){const date=now();const k=await hash(key);const result=await row(env.DB,'INSERT INTO limits(key,count,reset_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN reset_at<=? THEN 1 ELSE count+1 END,reset_at=CASE WHEN reset_at<=? THEN excluded.reset_at ELSE reset_at END RETURNING count',k,date+windowMs,date,date);if(!result||result.count>limit)bad(429,'rate_limited','Too many requests. Try again later.')}
 function ip(req){return req.headers.get('CF-Connecting-IP')||'local'}
-async function authenticated(req,env){const token=bearer(req);if(!validToken(token))bad(401,'unauthorized','Sign in or create a guest session.');const h=await hash(token);const a=await row(env.DB,'SELECT a.*,s.token_hash,r.rating FROM sessions s JOIN accounts a ON a.id=s.account_id LEFT JOIN ratings r ON r.account_id=a.id WHERE s.token_hash=? AND s.expires_at>?',h,now());if(!a)bad(401,'unauthorized','Session invalid or expired.');if(a.banned_at&&new URL(req.url).pathname!=='/v1/auth/logout')banned();return a}
+async function authenticated(req,env){const token=bearer(req);if(!validToken(token))bad(401,'unauthorized','Sign in or create a guest session.');const h=await hash(token);const a=await row(env.DB,'SELECT a.*,s.token_hash,r.rating,COALESCE(r.mod_rating,r.start_rating) AS mod_rating FROM sessions s JOIN accounts a ON a.id=s.account_id LEFT JOIN ratings r ON r.account_id=a.id WHERE s.token_hash=? AND s.expires_at>?',h,now());if(!a)bad(401,'unauthorized','Session invalid or expired.');if(a.banned_at&&new URL(req.url).pathname!=='/v1/auth/logout')banned();return a}
 async function session(env,a){const token=randomToken(),expiresAt=now()+(a.guest?DAY:7*DAY);await exec(env.DB,'INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)',await hash(token),a.id,expiresAt);return {token,expiresAt,account:accountView(a)}}
 async function createAuth(req,env,route){const d=await body(req);await rate(env,'auth:'+ip(req),20,60*1000);if(route==='guest'){const id=uuid();const username='Guest_'+id.slice(0,8);const a={id,username,guest:1};await exec(env.DB,'INSERT INTO accounts(id,username,guest,created_at) VALUES(?,?,1,?)',id,username,now());return json(await session(env,a),201)}
 if(!validUsername(d.username)||!validPassword(d.password))bad(400,'invalid_credentials','Username: 3–24 letters, numbers or underscores. Password: 12–128 characters.');const key=d.username.toLowerCase();await rate(env,'auth-name:'+key+':'+ip(req),8,5*60*1000);
@@ -33,7 +33,7 @@ if(!validUsername(d.username)||!validPassword(d.password))bad(400,'invalid_crede
 const isAdmin=route==='register'&&!!env.ADMIN_USERNAME&&key===String(env.ADMIN_USERNAME).toLowerCase();
 if(isAdmin&&(!env.ADMIN_SETUP_CODE||typeof d.setupCode!=='string'||!equal(await hash(d.setupCode.trim()),await hash(env.ADMIN_SETUP_CODE))))bad(403,'setup_code_required','This name is reserved. Enter its setup code to register it.');
 if(route==='register'){const existing=await row(env.DB,'SELECT id FROM accounts WHERE username_key=?',key);if(existing)bad(409,'username_taken','Username is unavailable.');const p=await passwordHash(d.password);const id=uuid();try{await exec(env.DB,'INSERT INTO accounts(id,username,username_key,salt,password_hash,guest,created_at,is_admin) VALUES(?,?,?,?,?,0,?,?)',id,d.username,key,p.salt,p.password_hash,now(),isAdmin?1:0)}catch{bad(409,'username_taken','Username is unavailable.')}return json(await session(env,{id,username:d.username,guest:0,is_admin:isAdmin?1:0}),201)}
-const a=await row(env.DB,'SELECT a.*,r.rating FROM accounts a LEFT JOIN ratings r ON r.account_id=a.id WHERE a.username_key=? AND a.guest=0',key);const check=await passwordHash(d.password,a?.salt||'00'.repeat(32));if(!a||!equal(check.password_hash,a.password_hash))bad(401,'invalid_credentials','Username or password is incorrect.');if(a.banned_at)banned();return json(await session(env,a));}
+const a=await row(env.DB,'SELECT a.*,r.rating,COALESCE(r.mod_rating,r.start_rating) AS mod_rating FROM accounts a LEFT JOIN ratings r ON r.account_id=a.id WHERE a.username_key=? AND a.guest=0',key);const check=await passwordHash(d.password,a?.salt||'00'.repeat(32));if(!a||!equal(check.password_hash,a.password_hash))bad(401,'invalid_credentials','Username or password is incorrect.');if(a.banned_at)banned();return json(await session(env,a));}
 function owns(g,a){return g.white_id===a.id||g.black_id===a.id||g.creator_id===a.id}
 function playerColor(g,a){return g.white_id===a.id?(g.mode==='four-player'?'red':'white'):g.black_id===a.id?'black':null}
 function botColors(g){return botSeats(getMode(g.mode),g.kind)}
@@ -112,12 +112,13 @@ async function settleRating(env,g){
  if(!g.rated||g.status!=='finished'||g.rating_json)return g;
  try{
   const at=now(),counts=JSON.parse(g.history).length>=2&&!['cancelled','banned'].includes(g.reason);
-  const [w,b]=await Promise.all([g.white_id,g.black_id].map(id=>row(env.DB,'SELECT rating,games FROM ratings WHERE account_id=?',id)));
+  const pre=poolOf(g.mode)==='mod'?'mod_':'',current=pre?'COALESCE(mod_rating,start_rating)':'rating';
+  const [w,b]=await Promise.all([g.white_id,g.black_id].map(id=>row(env.DB,'SELECT '+current+' AS rating,'+pre+'games AS games FROM ratings WHERE account_id=?',id)));
   const result={},jobs=[];
   if(counts&&w&&b)for(const [color,id,own,other] of [['white',g.white_id,w,b],['black',g.black_id,b,w]]){
    const score=g.winner===null?.5:g.winner===color?1:0,change=ratingChange(own.rating,other.rating,score,own.games);
    result[color]={before:own.rating,after:own.rating+change,change};
-   jobs.push(env.DB.prepare('UPDATE ratings SET rating=rating+?,games=games+1,wins=wins+?,losses=losses+?,draws=draws+?,updated_at=? WHERE account_id=? AND EXISTS(SELECT 1 FROM games WHERE id=? AND rating_json IS NULL)').bind(change,score===1?1:0,score===0?1:0,score===.5?1:0,at,id,g.id));
+   jobs.push(env.DB.prepare('UPDATE ratings SET '+pre+'rating='+current+'+?,'+pre+'games='+pre+'games+1,'+pre+'wins='+pre+'wins+?,'+pre+'losses='+pre+'losses+?,'+pre+'draws='+pre+'draws+?,updated_at=? WHERE account_id=? AND EXISTS(SELECT 1 FROM games WHERE id=? AND rating_json IS NULL)').bind(change,score===1?1:0,score===0?1:0,score===.5?1:0,at,id,g.id));
   }
   jobs.push(env.DB.prepare('UPDATE games SET rating_json=? WHERE id=? AND rating_json IS NULL').bind(JSON.stringify(result),g.id));
   await env.DB.batch(jobs);return await row(env.DB,'SELECT * FROM games WHERE id=?',g.id);
@@ -128,8 +129,9 @@ function preferredEngine(m,rule){return m.engine==='stockfish'&&m.rules==='chess
 async function gameView(env,g,a){
  const settings=gameSettings(g),state=gameState(g),p=position(g.mode,g.fen,settings,state),m=getMode(g.mode),rule=effectiveRule(g.mode,settings),color=playerColor(g,a),bots=botColors(g),isBotTurn=bots.includes(p.turn);
  const canMove=g.status==='active'&&(canControl(g,a)||color===p.turn),humanCanMove=canMove&&color===p.turn&&!isBotTurn;
- const white=g.white_id?await row(env.DB,'SELECT a.id,a.username,a.guest,a.avatar_id,r.rating FROM accounts a LEFT JOIN ratings r ON r.account_id=a.id WHERE a.id=?',g.white_id):null;
- const black=g.black_id?await row(env.DB,'SELECT a.id,a.username,a.guest,a.avatar_id,r.rating FROM accounts a LEFT JOIN ratings r ON r.account_id=a.id WHERE a.id=?',g.black_id):null;
+ const white=g.white_id?await row(env.DB,'SELECT a.id,a.username,a.guest,a.avatar_id,r.rating,COALESCE(r.mod_rating,r.start_rating) AS mod_rating FROM accounts a LEFT JOIN ratings r ON r.account_id=a.id WHERE a.id=?',g.white_id):null;
+ const black=g.black_id?await row(env.DB,'SELECT a.id,a.username,a.guest,a.avatar_id,r.rating,COALESCE(r.mod_rating,r.start_rating) AS mod_rating FROM accounts a LEFT JOIN ratings r ON r.account_id=a.id WHERE a.id=?',g.black_id):null;
+ if(poolOf(g.mode)==='mod')for(const p of [white,black])if(p)p.rating=p.mod_rating;
  const players={},material={},botTargets={},history=JSON.parse(g.history);
  for(const [i,c] of m.colors.entries()){
   const person=i===0?white:i===1?black:null;
@@ -138,7 +140,7 @@ async function gameView(env,g,a){
  }
  const info=boardInfo(p),at=now(),clocks=elapsedClocks(gameClocks(g),p.turn,g.status==='active'?g.turn_started_at:null,at);
 
- return {id:g.id,code:g.code,mode:g.mode,kind:g.kind,status:g.status,revision:g.revision,fen:g.fen,startFen:g.start_fen,board:boardView(p),turn:p.turn,check:isChecked(p),history:history.map(({ms,...m})=>m),winner:g.winner,reason:g.reason,material,targetElo:bots.length===1?botTargets[bots[0]]:null,botTargets,personality:m.personality??null,botState:publicBotState(state,p.turn),settings,clocks,serverNow:at,turnStartedAt:g.turn_started_at,pockets:p.pockets?{white:{...p.pockets.white},black:{...p.pockets.black}}:null,legalMoves:canMove?legalMoves(p):[],you:color,canMove,humanCanMove,isBotTurn:g.status==='active'&&isBotTurn,botColor:bots.length===1?bots[0]:null,botColors:bots,engine:preferredEngine(m,rule),serverBot:'unreal-bot',uciChess960:!!m.uciChess960,checkCounts:(rule.checksToWin||m.rules==='3check')?checksGiven(history):null,checksToWin:rule.checksToWin||(m.rules==='3check'?3:null),unrated:!g.rated,rated:!!g.rated,placement:g.placement??null,ratingChange:g.rating_json&&g.rating_json!=='{}'?JSON.parse(g.rating_json):null,firstMoveBy:g.rated&&g.status==='active'&&history.length<2?g.turn_started_at+FIRST_MOVE_MS:null,players,...info,createdAt:g.created_at,updatedAt:g.updated_at};
+ return {id:g.id,code:g.code,mode:g.mode,kind:g.kind,status:g.status,revision:g.revision,fen:g.fen,startFen:g.start_fen,board:boardView(p),turn:p.turn,check:isChecked(p),history:history.map(({ms,...m})=>m),winner:g.winner,reason:g.reason,material,targetElo:bots.length===1?botTargets[bots[0]]:null,botTargets,personality:m.personality??null,botState:publicBotState(state,p.turn),settings,clocks,serverNow:at,turnStartedAt:g.turn_started_at,pockets:p.pockets?{white:{...p.pockets.white},black:{...p.pockets.black}}:null,legalMoves:canMove?legalMoves(p):[],you:color,canMove,humanCanMove,isBotTurn:g.status==='active'&&isBotTurn,botColor:bots.length===1?bots[0]:null,botColors:bots,engine:preferredEngine(m,rule),serverBot:'unreal-bot',uciChess960:!!m.uciChess960,checkCounts:(rule.checksToWin||m.rules==='3check')?checksGiven(history):null,checksToWin:rule.checksToWin||(m.rules==='3check'?3:null),unrated:!g.rated,rated:!!g.rated,pool:poolOf(g.mode),placement:g.placement??null,ratingChange:g.rating_json&&g.rating_json!=='{}'?JSON.parse(g.rating_json):null,firstMoveBy:g.rated&&g.status==='active'&&history.length<2?g.turn_started_at+FIRST_MOVE_MS:null,players,...info,createdAt:g.created_at,updatedAt:g.updated_at};
 }
 async function createGame(req,env,a){
  const d=await body(req),m=getMode(d.mode),kind=d.kind;
@@ -159,8 +161,8 @@ async function createGame(req,env,a){
 function insertGame(env,g){
  const cols=Object.keys(g);return {sql:'INSERT INTO games('+cols.join(',')+') ',marks:cols.map(()=>'?').join(','),args:Object.values(g)};
 }
-function classicGame(kind,input,extra){
- const m=getMode('standard'),settings=validateSettings(m,kind,input),fen=fenOf(position(m.id,undefined,settings)),t=now(),clocks=newClocks(m,settings);
+function newGame(mode,kind,input,extra){
+ const m=getMode(mode),settings=validateSettings(m,kind,input),fen=fenOf(position(m.id,undefined,settings)),t=now(),clocks=newClocks(m,settings);
  return {id:uuid(),code:randomToken().slice(0,12).toUpperCase(),mode:m.id,kind,status:'active',start_fen:fen,fen,created_at:t,updated_at:t,settings_json:JSON.stringify(settings),clocks_json:clocks?JSON.stringify(clocks):null,turn_started_at:clocks?t:null,...extra};
 }
 // Three games against fixed bots. The browser analyses them, the rating itself is worked out here.
@@ -176,24 +178,24 @@ async function placementState(env,a){
  }
  if(scored.length===PLACEMENT_ELO.length&&a.rating==null){
   const r=placementRating(scored),at=now();
-  await exec(env.DB,'INSERT OR IGNORE INTO ratings(account_id,rating,start_rating,placement_json,created_at,updated_at) VALUES(?,?,?,?,?,?)',a.id,r.rating,r.rating,JSON.stringify(r),at,at);
+  await exec(env.DB,'INSERT OR IGNORE INTO ratings(account_id,rating,start_rating,mod_rating,placement_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',a.id,r.rating,r.rating,r.rating,JSON.stringify(r),at,at);
  }
  const own=await row(env.DB,'SELECT * FROM ratings WHERE account_id=?',a.id);
- return {games,rating:own?{rating:own.rating,start:own.start_rating,games:own.games,wins:own.wins,losses:own.losses,draws:own.draws}:null};
+ return {games,rating:own?{rating:own.rating,start:own.start_rating,games:own.games,wins:own.wins,losses:own.losses,draws:own.draws,mod:{rating:own.mod_rating??own.start_rating,games:own.mod_games,wins:own.mod_wins,losses:own.mod_losses,draws:own.mod_draws}}:null};
 }
 const needAccount=a=>{if(a.guest)bad(403,'guest_not_allowed','Create an account to get a rating.');};
 async function startPlacement(req,env,a){
  await body(req);needAccount(a);const state=await placementState(env,a);if(state.rating)bad(409,'already_placed','You already have a rating.');
  const open=state.games.find(g=>g.status!=='finished');if(!open)bad(409,'analysis_pending','Finish the analysis of your games first.');
  if(!open.gameId){
-  const g=classicGame('solo',{botElo:open.elo},{white_id:a.id,creator_id:a.id,placement:open.slot}),q=insertGame(env,g);
+  const g=newGame('standard','solo',{botElo:open.elo},{white_id:a.id,creator_id:a.id,placement:open.slot}),q=insertGame(env,g);
   // The primary key lets only one of two simultaneous starts through.
   try{await env.DB.batch([env.DB.prepare(q.sql+'VALUES('+q.marks+')').bind(...q.args),env.DB.prepare('INSERT INTO placements(account_id,slot,game_id) VALUES(?,?,?)').bind(a.id,open.slot,g.id)]);open.gameId=g.id;}
   catch(e){const p=await row(env.DB,'SELECT game_id FROM placements WHERE account_id=? AND slot=?',a.id,open.slot);if(!p)throw e;open.gameId=p.game_id;}
  }
  return json(await gameView(env,await getGame(env,open.gameId,a),a),201);
 }
-const SEEN_MS=8000;
+const SEEN_MS=8000,MODS=MODES.filter(m=>m.human&&m.id!=='standard').map(m=>m.id);
 async function activeRated(env,a){
  for(const {id} of await rows(env.DB,"SELECT id FROM games WHERE rated=1 AND status='active' AND (white_id=? OR black_id=?)",a.id,a.id)){const g=await getGame(env,id,a);if(g.status==='active')return g.id;}
  return null;
@@ -202,29 +204,33 @@ async function activeRated(env,a){
 async function matchmake(req,env,a){
  const d=await body(req);needAccount(a);if(a.rating==null)bad(409,'placement_required','Play your three placement games first.');
  if(typeof d.clock!=='string'||!Object.hasOwn(RATED_CLOCKS,d.clock))bad(400,'invalid_clock','Choose 3+2, 10+0 or 15+10.');
+ const mode=d.mode===undefined?'standard':d.mode;if(typeof mode!=='string'||(mode!==ANY_MOD&&!getMode(mode)?.human))bad(400,'unsupported_mode','This mode has no online games.');
+ const own=poolOf(mode)==='mod'?a.mod_rating:a.rating;
  const current=await activeRated(env,a);if(current){await exec(env.DB,'DELETE FROM matchmaking WHERE account_id=?',a.id);return json({status:'matched',gameId:current});}
  const at=now(),old=await row(env.DB,'SELECT * FROM matchmaking WHERE account_id=?',a.id);
  if(old?.game_id&&(await row(env.DB,'SELECT status FROM games WHERE id=?',old.game_id))?.status==='active')return json({status:'matched',gameId:old.game_id});
- const fresh=!old||old.game_id||old.clock!==d.clock||old.seen_at<at-SEEN_MS;if(fresh)await rate(env,'matchmaking:'+a.id,60,10*60000);
+ const fresh=!old||old.game_id||old.clock!==d.clock||old.mode!==mode||old.seen_at<at-SEEN_MS;if(fresh)await rate(env,'matchmaking:'+a.id,60,10*60000);
  const joined=fresh?at:old.joined_at;
- await exec(env.DB,'INSERT INTO matchmaking(account_id,clock,rating,joined_at,seen_at,game_id) VALUES(?1,?2,?3,?4,?5,NULL) ON CONFLICT(account_id) DO UPDATE SET clock=?2,rating=?3,joined_at=?4,seen_at=?5,game_id=CASE WHEN game_id IS ?6 THEN NULL ELSE game_id END',a.id,d.clock,a.rating,joined,at,old?.game_id??null);
- const range=searchRange(at-joined),others=await rows(env.DB,'SELECT account_id,rating,joined_at FROM matchmaking WHERE clock=? AND seen_at>=? AND game_id IS NULL AND account_id<>? ORDER BY ABS(rating-?),joined_at LIMIT 20',d.clock,at-SEEN_MS,a.id,a.rating);
+ await exec(env.DB,'INSERT INTO matchmaking(account_id,clock,rating,joined_at,seen_at,game_id,mode) VALUES(?1,?2,?3,?4,?5,NULL,?7) ON CONFLICT(account_id) DO UPDATE SET mode=?7,clock=?2,rating=?3,joined_at=?4,seen_at=?5,game_id=CASE WHEN game_id IS ?6 THEN NULL ELSE game_id END',a.id,d.clock,own,joined,at,old?.game_id??null,mode);
+ const range=searchRange(at-joined),others=await rows(env.DB,"SELECT account_id,rating,joined_at,mode FROM matchmaking WHERE clock=?1 AND seen_at>=?2 AND game_id IS NULL AND account_id<>?3 AND (mode=?5 OR (mode<>'standard' AND ?5<>'standard' AND (mode='mod' OR ?5='mod'))) ORDER BY ABS(rating-?4),joined_at LIMIT 20",d.clock,at-SEEN_MS,a.id,own,mode);
  // Nobody is matched outside their own range, so the pair must suit both players.
  const fits=(gap,r)=>r===null||gap<=r;
  for(const o of others){
-  const gap=Math.abs(o.rating-a.rating);if(!fits(gap,range)||!fits(gap,searchRange(at-o.joined_at)))continue;
+  const gap=Math.abs(o.rating-own);if(!fits(gap,range)||!fits(gap,searchRange(at-o.joined_at)))continue;
   const white=crypto.getRandomValues(new Uint8Array(1))[0]&1,[timeSeconds,incrementSeconds]=RATED_CLOCKS[d.clock];
-  const g=classicGame('human',{timeSeconds,incrementSeconds},{white_id:white?a.id:o.account_id,black_id:white?o.account_id:a.id,creator_id:a.id,rated:1}),q=insertGame(env,g);
+  // "Any mod" takes the other player's choice, or a random mod when neither has one.
+  const wanted=mode!==ANY_MOD?mode:o.mode!==ANY_MOD?o.mode:MODS[crypto.getRandomValues(new Uint32Array(1))[0]%MODS.length];
+  const g=newGame(wanted,'human',{timeSeconds,incrementSeconds},{white_id:white?a.id:o.account_id,black_id:white?o.account_id:a.id,creator_id:a.id,rated:1}),q=insertGame(env,g);
   g.turn_started_at=q.args[Object.keys(g).indexOf('turn_started_at')]=g.created_at+3000;
   const made=await env.DB.batch([
-   env.DB.prepare(q.sql+'SELECT '+q.marks+' WHERE (SELECT COUNT(*) FROM matchmaking WHERE account_id IN(?,?) AND game_id IS NULL)=2').bind(...q.args,a.id,o.account_id),
+   env.DB.prepare(q.sql+'SELECT '+q.marks+' WHERE (SELECT COUNT(*) FROM matchmaking WHERE game_id IS NULL AND ((account_id=? AND mode=?) OR (account_id=? AND mode=?)))=2').bind(...q.args,a.id,mode,o.account_id,o.mode),
    env.DB.prepare('UPDATE matchmaking SET game_id=? WHERE account_id IN(?,?) AND EXISTS(SELECT 1 FROM games WHERE id=?)').bind(g.id,a.id,o.account_id,g.id)
   ]);
   if(changes(made[0])===1)return json({status:'matched',gameId:g.id});
  }
  // Someone else's call may have paired us in the meantime.
  const paired=await row(env.DB,'SELECT game_id FROM matchmaking WHERE account_id=?',a.id);if(paired?.game_id)return json({status:'matched',gameId:paired.game_id});
- return json({status:'searching',waitedMs:at-joined,rating:a.rating,range,others:others.length});
+ return json({status:'searching',waitedMs:at-joined,mode,rating:own,range,others:others.length});
 }
 async function stopMatchmaking(env,a){await exec(env.DB,'DELETE FROM matchmaking WHERE account_id=?',a.id);return json({gameId:a.guest?null:await activeRated(env,a)});}
 async function joinGame(req,env,a){const d=await body(req);if(typeof d.code!=='string'||!/^[A-Fa-f0-9]{12}$/.test(d.code))bad(400,'invalid_code','Invalid invite code.');await rate(env,'join:'+a.id,20,60000);const g=await row(env.DB,'SELECT * FROM games WHERE code=? AND kind=?',d.code.toUpperCase(),'human');if(!g)bad(404,'game_not_found','Game not found.');if(owns(g,a))return json(await gameView(env,await getGame(env,g.id,a),a));const r=await exec(env.DB,'UPDATE games SET black_id=?,status=?,revision=revision+1,updated_at=?,turn_started_at=? WHERE id=? AND status=? AND black_id IS NULL',a.id,'active',now(),g.clocks_json?now():null,g.id,'waiting');if(changes(r)!==1)bad(409,'game_full','Game already joined.');return json(await gameView(env,await getGame(env,g.id,a),a))}
