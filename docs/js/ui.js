@@ -44,6 +44,24 @@ export async function loadSprites() {
   document.body.prepend(root); spriteDoc = root;
 }
 
+const ICONS = {
+  play: 'M7 4.5v15l12-7.500z', grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', list: 'M4 6h16M4 12h16M4 18h10', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20c1-4 4-5.500 7.500-5.500s6.500 1.500 7.500 5.500', shield: 'M12 3l7.500 3v5.500c0 4.500-3 7.700-7.500 9.500-4.500-1.800-7.500-5-7.500-9.500V6z',
+  first: 'M6 5v14M18 5l-8 7 8 7', prev: 'M15 5l-8 7 8 7', next: 'M9 5l8 7-8 7', last: 'M18 5v14M6 5l8 7-8 7', flip: 'M7 4v14M3.500 14.500L7 18l3.500-3.500M17 20V6M13.500 9.500L17 6l3.500 3.500', flag: 'M6 21V4h11l-2.500 4L17 12H6',
+  sound: 'M4 9.500v5h3.500L12 19V5L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11', mute: 'M4 9.500v5h3.500L12 19V5L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5', board: 'M4 4h16v16H4zM12 4v16M4 12h16', close: 'M6 6l12 12M18 6L6 18'
+};
+export const icon = name => svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
+
+// Board colours are a device preference.
+const BOARDS = [['', 'Unreal'], ['wood', 'Wood'], ['blue', 'Blue'], ['grey', 'Grey']];
+const boardNow = () => { try { return localStorage.getItem('unrealchess.board') || ''; } catch { return ''; } };
+const paintBoard = v => { if (v) document.documentElement.dataset.board = v; else delete document.documentElement.dataset.board; };
+paintBoard(boardNow());
+export function boardDialog() {
+  const row = h('div', { class: 'swatches' }, BOARDS.map(([v, t]) => h('button', { type: 'button', 'data-board': v || 'unreal', 'aria-pressed': String(v === boardNow()), onclick: e => { paintBoard(v); try { localStorage.setItem('unrealchess.board', v); } catch { /* this visit only */ } for (const b of row.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); } }, h('i', { class: 'board' }, h('u'), h('u'), h('u'), h('u')), t)));
+  const d = h('dialog', { class: 'dialog', 'aria-label': 'Board colours' }, h('div', { class: 'row between' }, h('h2', {}, 'Board colours'), h('button', { class: 'btn plain', type: 'button', onclick: () => d.close() }, 'Close')), row);
+  d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
+}
+
 export function toast(message, kind = 'info') {
   const box = document.getElementById('toasts'), t = h('div', { class: 'toast ' + kind }, message);
   box.append(t); while (box.children.length > 3) box.firstChild.remove();

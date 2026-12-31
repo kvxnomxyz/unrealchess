@@ -5,8 +5,8 @@ import { FILES, parseMove } from './chess.js';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 export class Board {
-  constructor({ onMove = () => {}, onSelect = () => {} } = {}) {
-    this.onMove = onMove; this.onSelect = onSelect;
+  constructor({ onMove = () => {}, onSelect = () => {}, onPremove = () => {} } = {}) {
+    this.onMove = onMove; this.onSelect = onSelect; this.onPremove = onPremove; this.drawn = new Map();
     this.size = 0; this.turns = 0; this.pieces = new Map(); this.sq = new Map();
     this.legal = []; this.selected = null; this.drop = null; this.state = {};
     this.squares = h('div', { class: 'squares', role: 'grid', 'aria-label': 'Chess board' });
@@ -14,7 +14,8 @@ export class Board {
     this.arrows = svg('svg', { class: 'arrows', 'aria-hidden': 'true' });
     this.overlay = h('div', { class: 'overlay' });
     this.el = h('div', { class: 'board' }, this.squares, this.layer, this.arrows, this.overlay);
-    this.el.addEventListener('pointerdown', e => this.down(e));
+    this.el.addEventListener('pointerdown', e => e.button === 2 ? this.draw(e) : this.down(e));
+    this.el.addEventListener('contextmenu', e => e.preventDefault());
     this.squares.addEventListener('keydown', e => this.key(e));
     // detail 0 means keyboard or assistive tech; pointers are handled above.
     this.squares.addEventListener('click', e => { const s = e.target.closest('.sq')?.dataset.sq; if (s && e.detail === 0) this.tap(s); });
@@ -24,7 +25,8 @@ export class Board {
   set(state, { animate = true } = {}) {
     this.state = state; this.legal = state.interactive ? state.legal.map(parseMove).filter(Boolean) : [];
     if (state.size !== this.size || !this.sq.size) { this.size = state.size; this.build(); }
-    if (this.selected && !this.legal.some(m => m.from === this.selected)) this.selected = null;
+    if (state.last !== this.lastSeen) { this.drawn.clear(); this.lastSeen = state.last; }
+    if (this.selected && !this.legal.some(m => m.from === this.selected) && !(state.premoveColor && state.board[this.selected]?.color === state.premoveColor)) this.selected = null;
     if (this.drop && !this.legal.some(m => m.drop === this.drop)) this.drop = null;
     this.overlay.replaceChildren(); this.promoting = false;
     this.sync(state.board, state.last, animate && !calm.matches);
@@ -111,24 +113,31 @@ export class Board {
     const { last, check, mark, best, interactive } = this.state, lm = parseMove(last);
     const targets = this.legal.filter(m => this.selected ? m.from === this.selected : this.drop && m.drop === this.drop);
     const to = new Set(targets.map(m => m.to)), movable = new Set(this.legal.map(m => m.from));
-    this.el.classList.toggle('live', !!interactive);
+    this.el.classList.toggle('live', !!interactive || !!this.state.premoveColor);
     for (const [s, b] of this.sq) {
       const p = this.pieces.get(s), c = b.classList;
       c.toggle('last', !!lm && (lm.from === s || lm.to === s)); c.toggle('sel', this.selected === s);
-      c.toggle('to', to.has(s)); c.toggle('take', to.has(s) && !!p); c.toggle('check', check === s); c.toggle('can', movable.has(s));
+      c.toggle('to', to.has(s)); c.toggle('take', to.has(s) && !!p); c.toggle('check', check === s); c.toggle('pre', this.state.pre?.from === s || this.state.pre?.to === s); c.toggle('can', movable.has(s));
       b.setAttribute('aria-label', s + (p ? ', ' + p.color + ' ' + p.role + (p.immortal ? ', immortal' : '') : '') + (to.has(s) ? ', can move here' : ''));
       b.tabIndex = -1;
     }
     const focus = this.sq.get(this.focusSq) || this.sq.get([...movable][0]) || this.sq.values().next().value; if (focus) focus.tabIndex = 0;
     this.arrows.replaceChildren(); const bm = parseMove(best);
     if (bm) this.arrow(bm);
+    for (const m of this.drawn.values()) this.arrow(m, 'mine');
     if (mark) { const [c, r] = this.view(mark.sq); this.overlay.append(h('span', { class: 'mark ' + mark.kind, title: cap(mark.kind), style: { left: (c + 1) / this.size * 100 + '%', top: r / this.size * 100 + '%' } }, mark.glyph)); }
   }
-  arrow(m) {
+  // Right-click a square to circle it, or drag to draw an arrow. Any left click clears them.
+  draw(e) {
+    const from = this.hit(e); if (!from) return;
+    const stop = ev => { removeEventListener('pointerup', stop); const to = this.hit(ev); if (!to) return; const k = from + to; if (this.drawn.has(k)) this.drawn.delete(k); else this.drawn.set(k, { from: from === to ? null : from, to }); this.paint(); };
+    addEventListener('pointerup', stop);
+  }
+  arrow(m, cls = '') {
     const [x2, y2] = this.view(m.to).map(v => v + .5);
-    if (!m.from) { this.arrows.append(svg('circle', { cx: x2, cy: y2, r: .4, class: 'ring' })); return; }
+    if (!m.from) { this.arrows.append(svg('circle', { cx: x2, cy: y2, r: .44, class: 'ring ' + cls })); return; }
     const [x1, y1] = this.view(m.from).map(v => v + .5), a = Math.atan2(y2 - y1, x2 - x1), px = (x, y) => (x1 + x * Math.cos(a) - y * Math.sin(a)).toFixed(3) + ' ' + (y1 + x * Math.sin(a) + y * Math.cos(a)).toFixed(3), L = Math.hypot(x2 - x1, y2 - y1);
-    this.arrows.append(svg('path', { d: `M${px(.3, -.08)}L${px(L - .42, -.08)}L${px(L - .42, -.24)}L${px(L - .06, 0)}L${px(L - .42, .24)}L${px(L - .42, .08)}L${px(.3, .08)}Z` }));
+    this.arrows.append(svg('path', { d: `M${px(.3, -.08)}L${px(L - .42, -.08)}L${px(L - .42, -.24)}L${px(L - .06, 0)}L${px(L - .42, .24)}L${px(L - .42, .08)}L${px(.3, .08)}Z`, class: cls }));
   }
 
   pickDrop(role) { this.selected = null; this.drop = this.drop === role ? null : role; this.paint(); this.onSelect(); }
@@ -160,9 +169,11 @@ export class Board {
   }
   hit(e) { const r = this.el.getBoundingClientRect(), c = Math.floor((e.clientX - r.left) / r.width * this.size), w = Math.floor((e.clientY - r.top) / r.height * this.size); return c < 0 || w < 0 || c >= this.size || w >= this.size ? null : this.at(c, w); }
   down(e) {
-    if (e.button || !this.state.interactive || this.promoting || e.target.closest('.overlay')) return;
-    const s = this.hit(e); if (!s) return;
-    const mine = this.legal.some(m => m.from === s), isTarget = this.legal.some(m => m.to === s && (this.selected ? m.from === this.selected : this.drop && m.drop === this.drop));
+    if (e.button || e.target.closest('.promo,.veil')) return;
+    if (this.drawn.size) { this.drawn.clear(); this.paint(); }
+    const pre = !this.state.interactive && this.state.premoveColor, s = this.hit(e); if (!s || this.promoting || !(this.state.interactive || pre)) return;
+    if (pre && this.pieces.get(s)?.color !== pre) { const from = this.selected; this.selected = null; this.onPremove(from ? { from, to: s } : null); this.paint(); return; }
+    const mine = pre || this.legal.some(m => m.from === s), isTarget = this.legal.some(m => m.to === s && (this.selected ? m.from === this.selected : this.drop && m.drop === this.drop));
     if (!mine || isTarget) { this.tap(s); return; }
     const was = this.selected === s; this.selected = s; this.drop = null; this.focusSq = s; this.paint(); this.onSelect();
     const p = this.pieces.get(s), box = this.el.getBoundingClientRect(), cell = box.width / this.size; let dragging = false;
@@ -180,6 +191,7 @@ export class Board {
       const t = ev.type === 'pointerup' ? this.hit(ev) : null, options = this.legal.filter(m => m.from === s && m.to === t);
       // Snap without gliding: the player already carried the piece there.
       this.layer.classList.add('still'); this.place(p.el, this.pieces.get(s) === p ? s : t || s); p.el.getBoundingClientRect(); this.layer.classList.remove('still');
+      if (pre && !this.state.interactive) { if (t && t !== s) { this.selected = null; this.onPremove({ from: s, to: t }); } return; }
       if (options.length && this.pieces.get(s) === p) this.choose(options.map(m => ({ ...m, dragged: true })));
     };
     addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);

@@ -52,3 +52,15 @@ export function resultText(g) {
   if (!g.winner) return 'Draw: ' + why.replace(/^by /, '');
   return g.winner[0].toUpperCase() + g.winner.slice(1) + ' wins ' + why;
 }
+
+// Start positions for the preview board. The server still creates the real one.
+const ROWS = { horde: 'rnbqkbnr/pppppppp/8/1PP2PP1/PPPPPPPP/PPPPPPPP/PPPPPPPP/PPPPPPPP', racingkings: '8/8/8/8/8/8/krbnNBRK/qrbnNBRQ' };
+export function previewOf(mode) {
+  if (mode.boardSize !== 14) return { size: 8, valid: null, ...parseFen(mode.start || (ROWS[mode.rules] || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR') + ' w - - 0 1') };
+  const board = {}, valid = [], at = (x, y) => FILES[x] + (y + 1);
+  for (let x = 0; x < 14; x++) for (let y = 0; y < 14; y++) if (!((x < 3 || x > 10) && (y < 3 || y > 10))) valid.push(at(x, y));
+  mode.colors.forEach((color, c) => ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'].forEach((role, i) => {
+    for (const [y0, r] of [[0, role], [1, 'pawn']]) { let x = i + 3, y = y0; for (let n = 0; n < c; n++) [x, y] = [y, 13 - x]; board[at(x, y)] = { color, role: r }; }
+  }));
+  return { size: 14, valid, board };
+}

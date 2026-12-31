@@ -2,6 +2,8 @@ import { api, loadModes, modeById, modeName, getSession, setSession, updateAccou
 import { h, fill, piece, avatar, toast, showError, confirmDialog, cap, ago, plural } from './ui.js';
 import { mountHero } from './hero.js';
 import { scene } from './scenes.js';
+import { Board } from './board.js';
+import { parseFen, previewOf } from './chess.js';
 
 const KIND = { solo: 'Play a bot', human: 'Play a friend', bots: 'Watch bots' };
 const FAMILIES = [['all', 'All'], ['bots', 'Odd bots'], ['rules', 'New rules'], ['armies', 'Different armies'], ['friend', 'Play a friend']];
@@ -64,6 +66,11 @@ export function homePage(root, _, { navigate }) {
   }).catch(() => {});
   return () => { dead = true; stop(); };
 }
+export function modesPage(root, _, { navigate }) {
+  let dead = false; const list = h('section', { class: 'catalogue' });
+  loadModes().then(m => { if (!dead) { fill(root, h('div', { class: 'page wide' }, !m.live && offline(() => navigate('#/modes', true)), list)); catalogue(list, m); } });
+  return () => { dead = true; };
+}
 function catalogue(box, m) {
   let filter = 'all', q = ''; const grid = h('div', { class: 'grid' }), count = h('p', { class: 'quiet', role: 'status' });
   const chips = h('div', { class: 'seg', role: 'group', 'aria-label': 'Filter modes' }, FAMILIES.map(([v, t]) => h('button', { type: 'button', 'data-v': v, onclick: () => { filter = v; paint(); } }, t)));
@@ -78,21 +85,25 @@ function catalogue(box, m) {
 }
 
 // ---------- game setup ----------
-const CLOCKS = [[0, 0, 'No clock'], [60, 0, '1 min'], [180, 2, '3 + 2'], [300, 0, '5 min'], [600, 0, '10 min'], [900, 10, '15 + 10'], [1800, 0, '30 min']];
+const CLOCKS = [['Bullet', [60, 0, '1 min'], [60, 1, '1 + 1'], [120, 1, '2 + 1']], ['Blitz', [180, 0, '3 min'], [180, 2, '3 + 2'], [300, 0, '5 min']], ['Rapid', [600, 0, '10 min'], [900, 10, '15 + 10'], [1800, 0, '30 min']], ['Other', [0, 0, 'No clock'], [null, null, 'Set your own']]];
 const MAIN = ['botElo', 'guessNumber', 'blunderChance', 'checksToWin', 'chess960Index', 'materialMultiplier', 'maximumElo', 'winCondition'];
 const LABEL = { botElo: 'Bot strength target', guessNumber: 'Your secret number, 1 to 10000', chess960Index: 'Start position, 0 to 959 (empty for random)', checksToWin: 'Checks needed to win', moveLimit: 'Move limit (each side’s move counts as one)', minimumElo: 'Lowest strength target', maximumElo: 'Highest strength target', materialMultiplier: 'Strength per point of material', startingMaterial: 'Full army, in points of material', winCondition: 'How to win', pawnDoubleStep: 'Pawns can start with two squares', mandatoryCapture: 'You must capture if you can', stalemateEndsGame: 'A stalemate ends the whole game', promotionRank: 'Rank where pawns promote', blunderChance: 'Chance to blunder on purpose (%)' };
 const OPTION = { checkmate: 'Checkmate', checks: 'Give enough checks', 'first-capture': 'Take the first piece', 'queen-capture': 'Take the queen', 'first-promotion': 'Promote first', 'king-center': 'King reaches the centre', any: 'Any piece' };
 
 export function setupPage(root, id, { navigate, setTitle }) {
-  let dead = false, kind = null, run = 0; const body = h('div', { class: 'setup-form' });
+  let dead = false, kind = null, run = 0, preview = () => {}, seats = () => {}; const body = h('div', { class: 'setup-form' });
   (async () => {
     const m = await loadModes(), mode = modeById(id); if (dead) return;
     if (!mode) { fill(root, h('section', { class: 'empty page' }, h('h1', {}, 'No such mode'), h('p', {}, 'It may have been renamed.'), h('a', { class: 'btn primary', href: '#/modes' }, 'See all modes'))); return; }
     setTitle(mode.name); const kinds = ['solo', 'human', 'bots'].filter(k => mode[k]);
-    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Opponent' }, kinds.map(k => h('button', { type: 'button', 'data-v': k, onclick: () => choose(k) }, id === 'four-player' ? { solo: 'You against 3 bots', bots: 'Watch 4 bots' }[k] : KIND[k])));
-    fill(root, h('section', { class: 'setup page' }, h('div', { class: 'setup-art' }, scene(id)), h('div', { class: 'setup-main' }, h('h1', {}, mode.name), h('p', { class: 'lead' }, mode.description), !m.live && offline(() => navigate('#/play/' + id, true)), kinds.length > 1 ? seg : null, body)));
+    const seg = h('div', { class: 'seg tabs', role: 'group', 'aria-label': 'Opponent' }, kinds.map(k => h('button', { type: 'button', 'data-v': k, onclick: () => choose(k) }, id === 'four-player' ? { solo: 'You against 3 bots', bots: 'Watch 4 bots' }[k] : KIND[k])));
+    const start = previewOf(mode), board = new Board(), show = fen => { let p = start; if (fen) { try { p = { size: 8, valid: null, ...parseFen(fen) }; } catch { /* keep the usual start until the FEN is readable */ } } board.set({ ...p, legal: [], interactive: false }, { animate: false }); }; preview = show;
+    const seat = (name, color) => h('div', { class: 'plate' }, h('span', { class: 'avatar' }, piece(color, 'pawn')), h('div', { class: 'who' }, h('div', { class: 'name' }, h('b', {}, name)))), top = h('div', { class: 'plate-slot' }), low = h('div', { class: 'plate-slot' });
+    seats = k => { if (id === 'four-player') return; fill(top, seat(k === 'human' ? 'Your friend' : mode.human || mode.bots ? 'Bot' : mode.name, 'black')); fill(low, seat(k === 'bots' ? 'Bot' : getSession()?.account.username || 'You', 'white')); };
+    fill(root, h('section', { class: 'game setup' }, h('div', { class: 'table' }, top, h('div', { class: 'board-row' }, h('div', { class: 'board-wrap' }, board.el)), low), h('aside', { class: 'side' }, h('div', { class: 'side-top' }, scene(id), h('div', {}, h('h1', {}, mode.name), h('p', {}, mode.description)), h('a', { class: 'btn', href: '#/modes' }, 'Change mode')), !m.live && offline(() => navigate('#/play/' + id, true)), kinds.length > 1 ? seg : null, body)));
+    show();
     async function choose(k) {
-      kind = k; const n = ++run; for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.v === k));
+      kind = k; seats(k); const n = ++run; for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.v === k));
       fill(body, h('p', { class: 'quiet', role: 'status' }, 'Loading the options'));
       try { const s = await api('/v1/modes/' + id + '/settings?kind=' + k); if (!dead && n === run) form(s, mode); }
       catch (e) { if (!dead && n === run) fill(body, h('p', { class: 'form-error', role: 'alert' }, e.message), h('button', { class: 'btn', type: 'button', onclick: () => choose(k) }, 'Load options again')); }
@@ -119,11 +130,11 @@ export function setupPage(root, id, { navigate, setTitle }) {
     // Clock presets fill the two real fields, which stay editable under "Set your own".
     const time = make(by.timeSeconds), inc = make(by.incrementSeconds), t = time.querySelector('input'), c = inc.querySelector('input');
     time.querySelector('label').textContent = 'Seconds for each player (0 for no clock)'; inc.querySelector('label').textContent = 'Seconds added after each move';
-    const custom = h('div', { class: 'cols', hidden: true }, time, inc), presets = h('div', { class: 'seg wrap', role: 'group', 'aria-label': 'Clock' }, [...CLOCKS, [null, null, 'Set your own']].map(([a, b, l]) => h('button', { type: 'button', 'aria-pressed': String(a === 0), onclick: e => { for (const x of presets.children) x.setAttribute('aria-pressed', String(x === e.currentTarget)); custom.hidden = a !== null; if (a !== null) { t.value = a; c.value = b; } else t.focus(); } }, l)));
+    const custom = h('div', { class: 'cols', hidden: true }, time, inc), presets = h('div', { class: 'clocks', role: 'group', 'aria-label': 'Clock' }, CLOCKS.map(([name, ...set]) => h('div', {}, h('span', {}, name), set.map(([a, b, l]) => h('button', { type: 'button', 'aria-pressed': String(a === 0), onclick: e => { for (const x of presets.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === e.currentTarget)); custom.hidden = a !== null; if (a !== null) { t.value = a; c.value = b; } else t.focus(); } }, l)))));
     const rest = schema.fields.filter(f => !['timeSeconds', 'incrementSeconds'].includes(f.key)), main = rest.filter(f => MAIN.includes(f.key)), more = rest.filter(f => !MAIN.includes(f.key));
-    const fen = schema.customFen && h('input', { id: 'fen', type: 'text', maxlength: '300', placeholder: 'Usual starting position', spellcheck: 'false', autocomplete: 'off' });
+    const fen = schema.customFen && h('input', { id: 'fen', type: 'text', maxlength: '300', placeholder: 'Usual starting position', spellcheck: 'false', autocomplete: 'off', oninput: () => preview(fen.value.trim()) });
     const go = h('button', { class: 'btn primary big', type: 'submit' }, { solo: 'Start game', human: 'Create invite', bots: 'Start watching' }[schema.kind]);
-    const advanced = h('details', {}, h('summary', {}, 'More rules'), more.map(make), fen && h('div', { class: 'field' }, h('label', { for: 'fen' }, 'Your own start position (FEN)'), fen));
+    preview(); const advanced = h('details', {}, h('summary', {}, 'More rules'), more.map(make), fen && h('div', { class: 'field' }, h('label', { for: 'fen' }, 'Your own start position (FEN)'), fen));
     const mainNodes = main.map(make);
     const notes = [mode.engine === 'stockfish' && schema.kind !== 'human' && 'Stockfish runs in your browser for this bot. Strength targets are approximate.', mode.engine !== 'stockfish' && schema.kind !== 'human' && 'This bot is simple and its strength target is only a rough guide.'].filter(Boolean);
     const values = () => Object.fromEntries([...controls].map(([k, x]) => [k, x.read()]));
@@ -161,7 +172,7 @@ const STATUS = { waiting: 'Waiting for a player', active: 'In progress', finishe
 const gameList = games => h('ul', { class: 'games' }, games.map(g => h('li', {}, h('a', { href: '#/game/' + g.id }, scene(g.mode), h('div', {}, h('b', {}, modeName(g.mode)), h('span', {}, { solo: 'Against a bot', human: 'Against a friend', bots: 'Bots only' }[g.kind])), h('div', { class: 'when' }, h('b', { class: g.status }, g.status === 'finished' && g.winner ? cap(g.winner) + ' won' : STATUS[g.status]), h('span', {}, ago(g.updated_at)))))));
 export function gamesPage(root) {
   let dead = false; const box = h('div');
-  fill(root, h('section', { class: 'page' }, h('h1', {}, 'My games'), box));
+  fill(root, h('section', { class: 'page' }, h('div', { class: 'row between' }, h('h1', {}, 'My games'), h('a', { class: 'btn primary', href: '#/play/standard' }, 'New game')), box));
   async function load() {
     if (!getSession()) { fill(box, h('p', {}, 'Sign in to see your games.'), h('button', { class: 'btn primary', type: 'button', onclick: async () => { if (await authDialog()) load(); } }, 'Sign in')); return; }
     fill(box, h('p', { class: 'quiet', role: 'status' }, 'Loading your games'));
