@@ -2,11 +2,12 @@ import {MODES,getMode,position,fenOf,boardView,boardMaterial,legalMoves,strength
 import {uuid,randomToken,hash,validUsername,validPassword,passwordHash,equal,bearer,validToken,contentType} from './security.mjs';
 import * as bindb from './bindb.mjs';
 import {isPersonality,initialPersonality,advancePersonality,botTarget,publicBotState,snapshot,isBlackIntent,choosePersonality} from './personalities.mjs';
+import {analyseTiming,validEngineCheck,FLAG_SCORE} from './anticheat.mjs';
 import {normalizeReview} from './review.mjs';
 import {validProvider,normalizeUsername,fetchRatings} from './ratings.mjs';
 import {settingsFields,defaultsFor,validateSettings,botSeats,supportedKind,botStrength,newClocks,elapsedClocks} from './settings.mjs';
 
-const API='0.5.0', DAY=86400000;
+const API='0.6.0', DAY=86400000;
 class HttpError extends Error{constructor(status,code,message){super(message);this.status=status;this.code=code;}}
 const bad=(status,code,message)=>{throw new HttpError(status,code,message)}
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -15,19 +16,23 @@ const rows=async(db,sql,...args)=>(await db.prepare(sql).bind(...args).all()).re
 const exec=(db,sql,...args)=>db.prepare(sql).bind(...args).run();
 const changes=r=>r.meta?.changes??0;
 const now=()=>Date.now();
-const accountView=a=>({id:a.id,username:a.username,guest:!!a.guest,avatarUrl:a.avatar_id?'/v1/avatars/'+a.id:null});
+const accountView=a=>({id:a.id,username:a.username,guest:!!a.guest,avatarUrl:a.avatar_id?'/v1/avatars/'+a.id:null,...(a.is_admin?{admin:true}:{})});
+const banned=()=>bad(403,'banned','This account has been banned for unfair play.');
 function originAllowed(req,env){const o=req.headers.get('Origin');return !o||String(env.ALLOWED_ORIGINS||'').split(',').map(s=>s.trim()).includes(o)}
 function cors(req,res){const o=req.headers.get('Origin');if(o){res.headers.set('Access-Control-Allow-Origin',o);res.headers.append('Vary','Origin');}res.headers.set('Access-Control-Allow-Methods','GET,POST,PUT,DELETE,OPTIONS');res.headers.set('Access-Control-Allow-Headers','Content-Type,Authorization');res.headers.set('Access-Control-Max-Age','600');return res}
 async function boundedBody(req,max=16384){const len=req.headers.get('content-length');if(len&&Number(len)>max)bad(413,'body_too_large','Request body is too large.');if(!req.body)bad(400,'missing_body','Request body required.');const reader=req.body.getReader(),pieces=[];let total=0;try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>max){await reader.cancel();bad(413,'body_too_large','Request body is too large.')}pieces.push(value)}}finally{reader.releaseLock()}const merged=new Uint8Array(total);let n=0;for(const x of pieces){merged.set(x,n);n+=x.length}return merged;}
 async function body(req,max=16384){if(!(req.headers.get('Content-Type')||'').toLowerCase().startsWith('application/json'))bad(415,'content_type','Use application/json.');const bytes=await boundedBody(req,max);try{const v=JSON.parse(new TextDecoder().decode(bytes));if(!v||typeof v!=='object'||Array.isArray(v))throw Error();return v}catch{bad(400,'invalid_json','Expected a JSON object.')}}
 async function rate(env,key,limit,windowMs){const date=now();const k=await hash(key);const result=await row(env.DB,'INSERT INTO limits(key,count,reset_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN reset_at<=? THEN 1 ELSE count+1 END,reset_at=CASE WHEN reset_at<=? THEN excluded.reset_at ELSE reset_at END RETURNING count',k,date+windowMs,date,date);if(!result||result.count>limit)bad(429,'rate_limited','Too many requests. Try again later.')}
 function ip(req){return req.headers.get('CF-Connecting-IP')||'local'}
-async function authenticated(req,env){const token=bearer(req);if(!validToken(token))bad(401,'unauthorized','Sign in or create a guest session.');const h=await hash(token);const a=await row(env.DB,'SELECT a.*,s.token_hash FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>?',h,now());if(!a)bad(401,'unauthorized','Session invalid or expired.');return a}
+async function authenticated(req,env){const token=bearer(req);if(!validToken(token))bad(401,'unauthorized','Sign in or create a guest session.');const h=await hash(token);const a=await row(env.DB,'SELECT a.*,s.token_hash FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>?',h,now());if(!a)bad(401,'unauthorized','Session invalid or expired.');if(a.banned_at&&new URL(req.url).pathname!=='/v1/auth/logout')banned();return a}
 async function session(env,a){const token=randomToken(),expiresAt=now()+(a.guest?DAY:7*DAY);await exec(env.DB,'INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)',await hash(token),a.id,expiresAt);return {token,expiresAt,account:accountView(a)}}
 async function createAuth(req,env,route){const d=await body(req);await rate(env,'auth:'+ip(req),20,60*1000);if(route==='guest'){const id=uuid();const username='Guest_'+id.slice(0,8);const a={id,username,guest:1};await exec(env.DB,'INSERT INTO accounts(id,username,guest,created_at) VALUES(?,?,1,?)',id,username,now());return json(await session(env,a),201)}
 if(!validUsername(d.username)||!validPassword(d.password))bad(400,'invalid_credentials','Username: 3–24 letters, numbers or underscores. Password: 12–128 characters.');const key=d.username.toLowerCase();await rate(env,'auth-name:'+key+':'+ip(req),8,5*60*1000);
-if(route==='register'){const existing=await row(env.DB,'SELECT id FROM accounts WHERE username_key=?',key);if(existing)bad(409,'username_taken','Username is unavailable.');const p=await passwordHash(d.password);const id=uuid();try{await exec(env.DB,'INSERT INTO accounts(id,username,username_key,salt,password_hash,guest,created_at) VALUES(?,?,?,?,?,0,?)',id,d.username,key,p.salt,p.password_hash,now())}catch{bad(409,'username_taken','Username is unavailable.')}return json(await session(env,{id,username:d.username,guest:0}),201)}
-const a=await row(env.DB,'SELECT * FROM accounts WHERE username_key=? AND guest=0',key);const check=await passwordHash(d.password,a?.salt||'00'.repeat(32));if(!a||!equal(check.password_hash,a.password_hash))bad(401,'invalid_credentials','Username or password is incorrect.');return json(await session(env,a));}
+// The admin name is reserved: the source is public, so the name alone must not grant admin.
+const isAdmin=route==='register'&&!!env.ADMIN_USERNAME&&key===String(env.ADMIN_USERNAME).toLowerCase();
+if(isAdmin&&(!env.ADMIN_SETUP_CODE||typeof d.setupCode!=='string'||!equal(await hash(d.setupCode.trim()),await hash(env.ADMIN_SETUP_CODE))))bad(403,'setup_code_required','This name is reserved. Enter its setup code to register it.');
+if(route==='register'){const existing=await row(env.DB,'SELECT id FROM accounts WHERE username_key=?',key);if(existing)bad(409,'username_taken','Username is unavailable.');const p=await passwordHash(d.password);const id=uuid();try{await exec(env.DB,'INSERT INTO accounts(id,username,username_key,salt,password_hash,guest,created_at,is_admin) VALUES(?,?,?,?,?,0,?,?)',id,d.username,key,p.salt,p.password_hash,now(),isAdmin?1:0)}catch{bad(409,'username_taken','Username is unavailable.')}return json(await session(env,{id,username:d.username,guest:0,is_admin:isAdmin?1:0}),201)}
+const a=await row(env.DB,'SELECT * FROM accounts WHERE username_key=? AND guest=0',key);const check=await passwordHash(d.password,a?.salt||'00'.repeat(32));if(!a||!equal(check.password_hash,a.password_hash))bad(401,'invalid_credentials','Username or password is incorrect.');if(a.banned_at)banned();return json(await session(env,a));}
 function owns(g,a){return g.white_id===a.id||g.black_id===a.id||g.creator_id===a.id}
 function playerColor(g,a){return g.white_id===a.id?(g.mode==='four-player'?'red':'white'):g.black_id===a.id?'black':null}
 function botColors(g){return botSeats(getMode(g.mode),g.kind)}
@@ -36,6 +41,55 @@ function gameState(g){return g.bot_state_json?JSON.parse(g.bot_state_json):null;
 function gamePosition(g){return position(g.mode,g.fen,gameSettings(g),gameState(g));}
 function gameClocks(g){return g.clocks_json?JSON.parse(g.clocks_json):null;}
 function canControl(g,a){return (g.kind==='solo'||g.kind==='bots')&&g.creator_id===a.id}
+// Runs once per finished human game. A failure here must never affect the game result.
+async function scanGame(env,id){
+ try{
+  const g=await row(env.DB,'SELECT * FROM games WHERE id=?',id);if(!g||g.kind!=='human'||g.status!=='finished')return;
+  const h=JSON.parse(g.history);
+  for(const [color,account] of [['white',g.white_id],['black',g.black_id]]){
+   if(!account)continue;const a=analyseTiming(h,color);if(a.score<FLAG_SCORE)continue;
+   await exec(env.DB,'INSERT OR IGNORE INTO reports(game_id,account_id,score,signals_json,created_at,updated_at) VALUES(?,?,?,?,?,?)',id,account,a.score,JSON.stringify(a.signals),now(),now());
+  }
+ }catch{/* the game itself is already saved */}
+}
+async function reportPlayer(req,env,a,id){
+ await body(req);const g=await getGame(env,id,a);if(g.kind!=='human'||g.status!=='finished'||!g.black_id)bad(409,'not_reportable','You can report an opponent after a game with another player ends.');
+ const other=g.white_id===a.id?g.black_id:g.white_id;if(!other||other===a.id)bad(409,'not_reportable','There is no opponent to report.');
+ await rate(env,'report:'+a.id,10,DAY);
+ const color=other===g.white_id?'white':'black',t=analyseTiming(JSON.parse(g.history),color),at=now();
+ await exec(env.DB,'INSERT INTO reports(game_id,account_id,score,signals_json,player_reported,created_at,updated_at) VALUES(?,?,?,?,1,?,?) ON CONFLICT(game_id,account_id) DO UPDATE SET player_reported=1',id,other,t.score,JSON.stringify(t.signals),at,at);
+ return json({ok:true});
+}
+async function adminRoute(req,env,a,url){
+ if(!a.is_admin)bad(404,'not_found','Endpoint not found.');
+ const path=url.pathname,method=req.method;let m;
+ if(method==='GET'&&path==='/v1/admin/reports'){
+  const status=url.searchParams.get('status')||'open';if(!['open','cleared','confirmed'].includes(status))bad(400,'invalid_status','Unknown report status.');
+  const list=await rows(env.DB,"SELECT r.*,g.mode,g.history,g.white_id,g.winner,g.reason,p.username,p.guest,p.banned_at,o.username AS opponent,(SELECT COUNT(*) FROM reports x WHERE x.account_id=r.account_id AND x.game_id<>r.game_id AND x.status<>'cleared') AS others FROM reports r JOIN games g ON g.id=r.game_id JOIN accounts p ON p.id=r.account_id LEFT JOIN accounts o ON o.id=CASE WHEN g.white_id=r.account_id THEN g.black_id ELSE g.white_id END WHERE r.status=? ORDER BY r.score+r.player_reported*20 DESC,r.updated_at DESC LIMIT 50",status);
+  return json({reports:list.map(r=>{const color=r.white_id===r.account_id?'white':'black',t=analyseTiming(JSON.parse(r.history),color);return {gameId:r.game_id,accountId:r.account_id,username:r.username,guest:!!r.guest,banned:!!r.banned_at,opponent:r.opponent,color,mode:r.mode,winner:r.winner,reason:r.reason,score:r.score,signals:JSON.parse(r.signals_json),timing:{moves:t.moves,meanMs:t.meanMs,variation:t.variation},playerReported:!!r.player_reported,otherReports:r.others,engine:r.engine_json?JSON.parse(r.engine_json):null,status:r.status,createdAt:r.created_at};})});
+ }
+ if(method==='GET'&&(m=/^\/v1\/admin\/games\/([a-f0-9-]{36})$/.exec(path))){const g=await row(env.DB,"SELECT * FROM games WHERE id=? AND kind='human' AND status='finished'",m[1]);if(!g)bad(404,'game_not_found','Game not found.');return json(await gameView(env,g,a));}
+ if(method==='POST'&&(m=/^\/v1\/admin\/reports\/([a-f0-9-]{36})\/([a-f0-9-]{36})$/.exec(path))){
+  const d=await body(req),r=await row(env.DB,'SELECT * FROM reports WHERE game_id=? AND account_id=?',m[1],m[2]);if(!r)bad(404,'report_not_found','Report not found.');
+  const status=d.status??r.status;if(!['open','cleared','confirmed'].includes(status))bad(400,'invalid_status','Unknown report status.');
+  let engine=r.engine_json;if(d.engine!==undefined){try{engine=JSON.stringify(validEngineCheck(d.engine));}catch(e){bad(400,'invalid_engine_check',e.message);}}
+  await exec(env.DB,'UPDATE reports SET status=?,engine_json=?,updated_at=? WHERE game_id=? AND account_id=?',status,engine,now(),m[1],m[2]);return json({ok:true});
+ }
+ if(method==='GET'&&path==='/v1/admin/accounts'){
+  const q=(url.searchParams.get('q')||'').trim();if(!/^[A-Za-z0-9_]{2,24}$/.test(q))bad(400,'invalid_search','Search with 2 to 24 letters, numbers or underscores.');
+  const list=await rows(env.DB,"SELECT id,username,guest,is_admin,banned_at,created_at FROM accounts WHERE username LIKE ? ESCAPE '\\' ORDER BY username LIMIT 25",'%'+q.replaceAll('_','\\_')+'%');
+  return json({accounts:list.map(x=>({id:x.id,username:x.username,guest:!!x.guest,admin:!!x.is_admin,banned:!!x.banned_at,createdAt:x.created_at}))});
+ }
+ if(method==='POST'&&(m=/^\/v1\/admin\/accounts\/([a-f0-9-]{36})\/ban$/.exec(path))){
+  const d=await body(req);if(typeof d.banned!=='boolean')bad(400,'invalid_ban','Say whether the account is banned.');
+  const p=await row(env.DB,'SELECT id,is_admin FROM accounts WHERE id=?',m[1]);if(!p)bad(404,'account_not_found','Account not found.');if(p.is_admin)bad(403,'admin_protected','Admins cannot be banned.');
+  const at=now(),jobs=[env.DB.prepare('UPDATE accounts SET banned_at=? WHERE id=?').bind(d.banned?at:null,p.id)];
+  // Free opponents who would otherwise wait for a player who cannot come back.
+  if(d.banned)jobs.push(env.DB.prepare("UPDATE games SET winner=CASE WHEN status='waiting' THEN NULL WHEN white_id=?1 THEN 'black' ELSE 'white' END,reason=CASE WHEN status='waiting' THEN 'cancelled' ELSE 'banned' END,status='finished',turn_started_at=NULL,revision=revision+1,updated_at=?2 WHERE kind='human' AND status IN('active','waiting') AND (white_id=?1 OR black_id=?1)").bind(p.id,at));
+  await env.DB.batch(jobs);return json({ok:true,banned:d.banned});
+ }
+ bad(404,'not_found','Endpoint not found.');
+}
 async function expireGame(env,g,at=now()){
  if(g.status!=='active'||!g.clocks_json||g.turn_started_at==null)return g;
  const settings=gameSettings(g),p=position(g.mode,g.fen,settings,gameState(g)),clocks=elapsedClocks(gameClocks(g),p.turn,g.turn_started_at,at);
@@ -48,6 +102,7 @@ async function expireGame(env,g,at=now()){
   next={fen:g.fen,status:'finished',winner:draw?null:other,reason:draw?'timeout_draw':'timeout'};
  }
  await exec(env.DB,'UPDATE games SET fen=?,history=?,status=?,winner=?,reason=?,clocks_json=?,turn_started_at=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status=?',next.fen,JSON.stringify(h),next.status,next.winner,next.reason,JSON.stringify(clocks),next.status==='active'?at:null,at,g.id,g.revision,'active');
+ if(next.status==='finished')await scanGame(env,g.id);
  return await row(env.DB,'SELECT * FROM games WHERE id=?',g.id);
 }
 async function getGame(env,id,a){const g=await row(env.DB,'SELECT * FROM games WHERE id=?',id);if(!g||!owns(g,a))bad(404,'game_not_found','Game not found.');return expireGame(env,g);}
@@ -65,7 +120,7 @@ async function gameView(env,g,a){
  }
  const info=boardInfo(p),at=now(),clocks=elapsedClocks(gameClocks(g),p.turn,g.status==='active'?g.turn_started_at:null,at);
 
- return {id:g.id,code:g.code,mode:g.mode,kind:g.kind,status:g.status,revision:g.revision,fen:g.fen,startFen:g.start_fen,board:boardView(p),turn:p.turn,check:isChecked(p),history,winner:g.winner,reason:g.reason,material,targetElo:bots.length===1?botTargets[bots[0]]:null,botTargets,personality:m.personality??null,botState:publicBotState(state,p.turn),settings,clocks,serverNow:at,turnStartedAt:g.turn_started_at,pockets:p.pockets?{white:{...p.pockets.white},black:{...p.pockets.black}}:null,legalMoves:canMove?legalMoves(p):[],you:color,canMove,humanCanMove,isBotTurn:g.status==='active'&&isBotTurn,botColor:bots.length===1?bots[0]:null,botColors:bots,engine:preferredEngine(m,rule),serverBot:'unreal-bot',uciChess960:!!m.uciChess960,checkCounts:(rule.checksToWin||m.rules==='3check')?checksGiven(history):null,checksToWin:rule.checksToWin||(m.rules==='3check'?3:null),unrated:true,players,...info,createdAt:g.created_at,updatedAt:g.updated_at};
+ return {id:g.id,code:g.code,mode:g.mode,kind:g.kind,status:g.status,revision:g.revision,fen:g.fen,startFen:g.start_fen,board:boardView(p),turn:p.turn,check:isChecked(p),history:history.map(({ms,...m})=>m),winner:g.winner,reason:g.reason,material,targetElo:bots.length===1?botTargets[bots[0]]:null,botTargets,personality:m.personality??null,botState:publicBotState(state,p.turn),settings,clocks,serverNow:at,turnStartedAt:g.turn_started_at,pockets:p.pockets?{white:{...p.pockets.white},black:{...p.pockets.black}}:null,legalMoves:canMove?legalMoves(p):[],you:color,canMove,humanCanMove,isBotTurn:g.status==='active'&&isBotTurn,botColor:bots.length===1?bots[0]:null,botColors:bots,engine:preferredEngine(m,rule),serverBot:'unreal-bot',uciChess960:!!m.uciChess960,checkCounts:(rule.checksToWin||m.rules==='3check')?checksGiven(history):null,checksToWin:rule.checksToWin||(m.rules==='3check'?3:null),unrated:true,players,...info,createdAt:g.created_at,updatedAt:g.updated_at};
 }
 async function createGame(req,env,a){
  const d=await body(req),m=getMode(d.mode),kind=d.kind;
@@ -89,6 +144,7 @@ async function commitMove(env,g,a,uci,execution=null){
  const clocks=elapsedClocks(gameClocks(g),p.turn,g.turn_started_at,at);
  if(clocks&&clocks[p.turn]<=0){await expireGame(env,g,at);bad(409,'stale_revision','Clock expired. Refresh the game.');}
  let next;try{next=applyMove(g.mode,g.fen,uci,h,g.start_fen,settings,state)}catch{bad(422,'illegal_move','Move is illegal in this mode.')}
+ if(g.kind==='human')next.move.ms=Math.max(0,at-g.updated_at);
  h.push(next.move);
  if(h.length>=settings.moveLimit&&next.status==='active'){next.status='finished';next.reason='move_limit';next.winner=null}
  const nextState=advancePersonality(g.mode,next,settings,h,g.start_fen,state,execution);
@@ -99,6 +155,7 @@ async function commitMove(env,g,a,uci,execution=null){
  if(clocks)clocks[p.turn]+=settings.incrementSeconds*1000;
  const r=await exec(env.DB,'UPDATE games SET fen=?,history=?,status=?,winner=?,reason=?,clocks_json=?,turn_started_at=?,bot_state_json=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status=?',next.fen,JSON.stringify(h),next.status,next.winner,next.reason,clocks?JSON.stringify(clocks):null,clocks&&next.status==='active'?at:null,nextState?JSON.stringify(nextState):null,at,g.id,g.revision,'active');
  if(changes(r)!==1)bad(409,'stale_revision','Refresh the game before moving.');
+ if(next.status==='finished')await scanGame(env,g.id);
  return json(await gameView(env,await getGame(env,g.id,a),a));
 }
 function verifyRevision(g,d){if(!Number.isInteger(d.revision)||d.revision<0)bad(400,'invalid_move','Provide current revision.');if(g.revision!==d.revision)bad(409,'stale_revision','Refresh the game before moving.');if(g.status!=='active')bad(409,'not_active','Game is not active.');}
@@ -143,6 +200,7 @@ async function resignGame(req,env,a,id){
  const at=now(),clocks=elapsedClocks(gameClocks(g),gamePosition(g).turn,g.turn_started_at,at);
  const r=await exec(env.DB,'UPDATE games SET status=?,winner=?,reason=?,clocks_json=?,turn_started_at=NULL,revision=revision+1,updated_at=? WHERE id=? AND revision=?','finished',winner,cancelled?'cancelled':'resigned',clocks?JSON.stringify(clocks):null,at,id,g.revision);
  if(changes(r)!==1)bad(409,'stale_revision','Refresh the game.');
+ await scanGame(env,id);
  return json(await gameView(env,await getGame(env,id,a),a));
 }
 function requireReviewable(g){if(g.status!=='finished')bad(409,'game_not_finished','Engine review is available after the game ends.');if(!JSON.parse(g.history).length)bad(409,'no_moves','This game has no moves to review.');}
@@ -185,6 +243,7 @@ if(method==='GET'&&/^\/v1\/modes\/[a-z0-9-]+\/settings$/.test(path)){
  return json({mode:m.id,kind,fields:settingsFields(m,kind),defaults:defaultsFor(m,kind),customFen:m.rules!=='four-player'});
 }
 if(method==='POST'&&/^\/v1\/auth\/(register|login|guest)$/.test(path))return createAuth(req,env,path.split('/').at(-1));if(!path.startsWith('/v1/'))bad(404,'not_found','Endpoint not found.');const a=await authenticated(req,env);
+if(path.startsWith('/v1/admin/'))return adminRoute(req,env,a,url);
 if(method==='GET'&&path==='/v1/me')return json({account:accountView(a)});
 if(method==='GET'&&path==='/v1/me/ratings')return getRatings(env,a);
 if(method==='POST'&&path==='/v1/me/ratings')return importRating(req,env,a);
@@ -193,6 +252,6 @@ if(method==='POST'&&path==='/v1/auth/logout'){await exec(env.DB,'DELETE FROM ses
 if(method==='PUT'&&path==='/v1/me/avatar')return avatarUpload(req,env,a);if(method==='GET'&&/^\/v1\/avatars\/[a-f0-9-]{36}$/.test(path))return avatarRead(req,env,path.split('/').at(-1));
 if(method==='POST'&&path==='/v1/games')return createGame(req,env,a);if(method==='POST'&&path==='/v1/games/join')return joinGame(req,env,a);
 if(method==='GET'&&path==='/v1/games'){const list=await rows(env.DB,'SELECT id,mode,kind,status,revision,winner,updated_at FROM games WHERE white_id=? OR black_id=? OR creator_id=? ORDER BY updated_at DESC LIMIT 50',a.id,a.id,a.id);return json({games:list})}
-const matches=path.match(/^\/v1\/games\/([a-f0-9-]{36})(?:\/(move|resign|bot|review|premove))?$/);if(matches){const [,id,action]=matches;if(method==='GET'&&!action)return json(await gameView(env,await getGame(env,id,a),a));if(method==='POST'&&action==='move')return moveGame(req,env,a,id);if(method==='POST'&&action==='bot')return stepBot(req,env,a,id);if(method==='POST'&&action==='premove')return setPremove(req,env,a,id);if(method==='GET'&&action==='review')return reviewRead(env,a,id);if(method==='POST'&&action==='review')return reviewSave(req,env,a,id);if(method==='POST'&&action==='resign')return resignGame(req,env,a,id)}
+const matches=path.match(/^\/v1\/games\/([a-f0-9-]{36})(?:\/(move|resign|bot|review|premove|report))?$/);if(matches){const [,id,action]=matches;if(method==='GET'&&!action)return json(await gameView(env,await getGame(env,id,a),a));if(method==='POST'&&action==='move')return moveGame(req,env,a,id);if(method==='POST'&&action==='bot')return stepBot(req,env,a,id);if(method==='POST'&&action==='premove')return setPremove(req,env,a,id);if(method==='GET'&&action==='review')return reviewRead(env,a,id);if(method==='POST'&&action==='review')return reviewSave(req,env,a,id);if(method==='POST'&&action==='report')return reportPlayer(req,env,a,id);if(method==='POST'&&action==='resign')return resignGame(req,env,a,id)}
 bad(404,'not_found','Endpoint not found.');}
 export default {async scheduled(event,env,ctx){ctx.waitUntil(Promise.all([exec(env.DB,'DELETE FROM sessions WHERE expires_at<=?',now()),exec(env.DB,'DELETE FROM limits WHERE reset_at<=?',now())]));},async fetch(req,env){if(!originAllowed(req,env))return json({error:{code:'origin_denied',message:'Origin is not allowed.'}},403);try{return cors(req,await route(req,env))}catch(e){if(e instanceof HttpError)return cors(req,json({error:{code:e.code,message:e.message}},e.status));return cors(req,json({error:{code:'internal_error',message:'Something went wrong.'}},500))}}};

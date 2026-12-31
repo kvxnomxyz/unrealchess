@@ -44,7 +44,7 @@ const REASONS = {
   checkmate: 'by checkmate', stalemate: 'by stalemate', insufficient_material: 'not enough pieces left to win', variant_win: 'by the rules of this mode',
   fifty_move: '50 moves without progress', threefold_repetition: 'the position came up three times', move_limit: 'the move limit was reached',
   resigned: 'by resignation', first_capture: 'with the first capture', queen_captured: 'by taking the queen', first_promotion: 'with the first promotion',
-  check_limit: 'by giving enough checks', king_center: 'by reaching the centre', last_survivor: 'as the last army standing', timeout: 'on time', timeout_draw: 'time ran out, but the other side could not win'
+  check_limit: 'by giving enough checks', king_center: 'by reaching the centre', last_survivor: 'as the last army standing', timeout: 'on time', banned: 'because the opponent was banned', timeout_draw: 'time ran out, but the other side could not win'
 };
 export function resultText(g) {
   if (g.reason === 'cancelled') return 'Game stopped';

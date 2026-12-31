@@ -75,6 +75,8 @@ a:hover>.scene{transform:perspective(500px) rotateY(-14deg) rotateX(6deg)}
 .profile{display:grid;gap:3rem}.me{display:flex;flex-wrap:wrap;gap:1.6rem;align-items:center}.me>div:last-child{display:grid;gap:.7rem;min-width:0}.ratings{display:grid;gap:1rem;max-width:46rem}.import{display:grid;grid-template-columns:10rem 1fr auto;gap:.8rem;align-items:end}.import-card{display:grid;gap:1rem;padding:1.2rem;background:var(--panel);border-radius:4px}.import-card header{display:flex;flex-wrap:wrap;gap:.8rem;justify-content:space-between}.import-card dl{margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(8rem,1fr));gap:1rem}.import-card dt{color:var(--soft)}.import-card dd{margin:0;font:800 1.6rem/1.1 var(--display)}.import-card dl span{font-size:.87rem;color:var(--soft)}
 .prose{display:grid;gap:1rem;justify-content:start}.prose p{max-width:42rem}.prose h2{font-size:1.4rem;margin-top:1rem}
 
+.admin{display:grid;gap:1.2rem}.admin h2{margin-top:1.5rem}.reports{display:grid;gap:1rem}.reports ul{margin:0;padding-left:1.2rem}.import.find{grid-template-columns:minmax(0,24rem) auto}.banned{color:var(--coral)}.score b{font:800 1.3rem var(--display)}
+
 /* board */
 .board{position:relative;width:100%;aspect-ratio:1;user-select:none;-webkit-user-select:none;--cell:calc(100%/var(--n))}.board.live{touch-action:none}
 .squares{position:absolute;inset:0;display:grid;grid-template:repeat(var(--n),minmax(0,1fr))/repeat(var(--n),minmax(0,1fr))}.layer,.overlay,.arrows{position:absolute;inset:0;pointer-events:none;width:100%;height:100%}

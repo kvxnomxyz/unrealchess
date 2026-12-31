@@ -10,7 +10,7 @@ const ORDER = ['pawn', 'knight', 'bishop', 'rook', 'queen'];
 const clockText = ms => { const s = Math.max(0, ms) / 1000, m = Math.floor(s / 60); return s < 20 ? s.toFixed(1) : m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0') : m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
 
 export function gamePage(root, id, { navigate, setTitle }) {
-  let game = null, received = 0, ply = null, sending = false, dead = false, pollTimer = 0, botTimer = 0, botBusy = false, botRun = true, botError = null, speed = 900, retries = 0, expiring = false, planFor = -1, review = null;
+  let game = null, received = 0, ply = null, sending = false, dead = false, pollTimer = 0, botTimer = 0, botBusy = false, botRun = true, botError = null, speed = 900, retries = 0, expiring = false, planFor = -1, review = null, reported = false;
   const life = new AbortController(), engine = new BotEngine();
   const board = new Board({ onMove: play, onSelect: () => paintPockets() });
 
@@ -185,6 +185,7 @@ export function gamePage(root, id, { navigate, setTitle }) {
     fill(actions,
       g.status === 'finished' && g.history.length > 0 && h('button', { class: 'btn primary', type: 'button', onclick: openReview }, 'Review game'),
       g.status === 'finished' && h('button', { class: 'btn' + (g.history.length ? '' : ' primary'), type: 'button', onclick: again }, 'Play these rules again'),
+      g.status === 'finished' && g.kind === 'human' && g.players.black && !reported && h('button', { class: 'btn', type: 'button', onclick: report }, 'Report opponent'),
       g.status !== 'finished' && h('button', { class: 'btn', type: 'button', onclick: resign }, g.status === 'waiting' ? 'Cancel invite' : stop ? 'Stop game' : 'Resign'),
       h('button', { class: 'btn', type: 'button', onclick: () => { board.rotate(board.turns + (g.boardSize === 14 ? 1 : 2)); render(); } }, g.boardSize === 14 ? 'Turn board' : 'Flip board'),
       h('button', { class: 'btn', type: 'button', 'aria-pressed': String(!isMuted()), onclick: () => { setMuted(!isMuted()); paintActions(); } }, isMuted() ? 'Sound off' : 'Sound on'));
@@ -195,6 +196,10 @@ export function gamePage(root, id, { navigate, setTitle }) {
     if (!ok || dead) return; clearTimeout(botTimer);
     try { accept(await api('/v1/games/' + id + '/resign', 'POST', { revision: game.revision }, { signal: life.signal })); }
     catch (e) { if (e.code === 'stale_revision') { await refresh(); toast('The game moved on. Try again.', 'error'); } else { showError(e); schedule(); } }
+  }
+  async function report() {
+    if (!await confirmDialog('Report your opponent?', 'We will check this game for unfair play. They will not be told.', 'Report opponent') || dead) return;
+    try { await api('/v1/games/' + id + '/report', 'POST', {}); reported = true; paintActions(); toast('Thanks. We will check this game.'); } catch (e) { showError(e); }
   }
   async function again(e) {
     e.target.disabled = true;

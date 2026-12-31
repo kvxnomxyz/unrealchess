@@ -6,6 +6,7 @@
     { "binding": "DB", "database_name": "unrealchess", "database_id": "804ba60d-8efa-455e-abe5-dacdb09fdbbe", "migrations_dir": "migrations" }
   ],
   "vars": {
+    "ADMIN_USERNAME": "kvxnomxyz",
     "ALLOWED_ORIGINS": "https://unrealchess.space,https://www.unrealchess.space,https://kvxnomxyz.github.io,http://localhost:5173,http://127.0.0.1:5173"
   },
   "triggers": {"crons":["0 4 * * *"]},

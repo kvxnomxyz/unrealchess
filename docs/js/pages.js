@@ -14,22 +14,22 @@ let authOpen = null;
 export function authDialog(reason, tab = 'login') {
   return authOpen ??= new Promise(resolve => {
     let mode = tab;
-    const error = h('p', { class: 'form-error', role: 'alert' }), user = h('input', { id: 'au', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, minlength: '3', maxlength: '24', pattern: '[a-zA-Z0-9_]+', title: 'Letters, numbers and underscores' }), pass = h('input', { id: 'ap', name: 'password', type: 'password', required: true, minlength: '12', maxlength: '128' }), keep = h('input', { type: 'checkbox' }), hint = h('p', { class: 'hint' }), submit = h('button', { class: 'btn primary', type: 'submit' });
+    const error = h('p', { class: 'form-error', role: 'alert' }), user = h('input', { id: 'au', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, minlength: '3', maxlength: '24', pattern: '[a-zA-Z0-9_]+', title: 'Letters, numbers and underscores' }), pass = h('input', { id: 'ap', name: 'password', type: 'password', required: true, minlength: '12', maxlength: '128' }), keep = h('input', { type: 'checkbox' }), hint = h('p', { class: 'hint' }), submit = h('button', { class: 'btn primary', type: 'submit' }), setup = h('input', { id: 'as', type: 'password', autocomplete: 'off', maxlength: '128' }), setupBox = h('div', { class: 'field', hidden: true }, h('label', { for: 'as' }, 'Setup code'), setup);
     const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Account' }, [['login', 'Sign in'], ['register', 'Create account']].map(([v, t]) => h('button', { type: 'button', 'data-v': v, onclick: () => { mode = v; paint(); } }, t)));
     const guestButton = h('button', { class: 'btn', type: 'button', onclick: () => go(guest) }, 'Continue as guest');
-    const form = h('form', { onsubmit: e => { e.preventDefault(); go(() => api('/v1/auth/' + mode, 'POST', { username: user.value.trim(), password: pass.value })); } }, h('label', { for: 'au' }, 'Username'), user, h('label', { for: 'ap' }, 'Password'), pass, hint, h('label', { class: 'check' }, keep, 'Stay signed in on this device'), error, submit);
+    const form = h('form', { onsubmit: e => { e.preventDefault(); go(() => api('/v1/auth/' + mode, 'POST', { username: user.value.trim(), password: pass.value, ...(mode === 'register' && !setupBox.hidden ? { setupCode: setup.value.trim() } : {}) })); } }, h('label', { for: 'au' }, 'Username'), user, h('label', { for: 'ap' }, 'Password'), pass, setupBox, hint, h('label', { class: 'check' }, keep, 'Stay signed in on this device'), error, submit);
     const d = h('dialog', { class: 'dialog', 'aria-label': 'Sign in' }, h('div', { class: 'row between' }, h('h2', {}, 'Your account'), h('button', { class: 'btn plain', type: 'button', onclick: () => d.close() }, 'Close')), reason && h('p', {}, reason), tabs, form, !getSession() && h('div', { class: 'or' }, h('p', {}, 'No account? Guests can play everything. A guest session lasts 24 hours.'), guestButton));
     function paint() {
       for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.v === mode));
-      submit.textContent = mode === 'login' ? 'Sign in' : 'Create account'; pass.autocomplete = mode === 'login' ? 'current-password' : 'new-password'; error.textContent = '';
+      submit.textContent = mode === 'login' ? 'Sign in' : 'Create account'; if (mode === 'login') setupBox.hidden = true; pass.autocomplete = mode === 'login' ? 'current-password' : 'new-password'; error.textContent = '';
       hint.textContent = mode === 'login' ? '' : 'Username: 3 to 24 letters, numbers or underscores. Password: at least 12 characters. There is no password reset, so keep it safe.';
     }
     async function go(call) {
       error.textContent = ''; submit.disabled = guestButton.disabled = true;
       try { const s = await call(); setSession(s, keep.checked); d.close(); toast('Signed in as ' + s.account.username + '.'); }
-      catch (e) { error.textContent = e.message; } finally { submit.disabled = guestButton.disabled = false; }
+      catch (e) { error.textContent = e.message; if (e.code === 'setup_code_required') { setupBox.hidden = false; setup.focus(); } } finally { submit.disabled = guestButton.disabled = false; }
     }
-    d.addEventListener('close', () => { pass.value = ''; d.remove(); authOpen = null; resolve(!!getSession()); });
+    d.addEventListener('close', () => { pass.value = setup.value = ''; d.remove(); authOpen = null; resolve(!!getSession()); });
     paint(); document.body.append(d); d.showModal(); user.focus();
   });
 }
@@ -219,6 +219,7 @@ export function aboutPage(root) {
   const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
   fill(root, h('section', { class: 'page prose' }, h('h1', {}, 'About UnrealChess'), h('p', {}, 'Every move is checked by our server, so both players always see the same game. All games are unrated.'),
     h('h2', {}, 'What we store'), h('p', {}, 'Your username, a hashed password, your games, reviews and any ratings you import. Your sign-in is kept in this browser and cleared when you sign out.'),
+    h('h2', {}, 'Fair play'), h('p', {}, 'In games between two players, we record how long each move takes and look for patterns that suggest engine help. A person checks every flag before anyone is banned. You can report an opponent after a game.'),
     h('h2', {}, 'Open source'), h('p', {}, 'The engine is Stockfish 17.1 Lite, under the GPL version 3. Read the ', link('unrealchess-review/stockfish/Copying.txt', 'licence'), ' and ', link('unrealchess-review/stockfish/SOURCE.txt', 'source details'), '. Variant rules use chessops, under the GPL version 3 or later. The site’s ', link('https://github.com/kvxnomxyz/unrealchess', 'source code'), ' is on GitHub.'),
     h('p', {}, 'Type: Anybody and Instrument Sans, under the Open Font License. The chess pieces were drawn for UnrealChess.')));
 }

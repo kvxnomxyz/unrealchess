@@ -1,13 +1,14 @@
 import { restoreSession, getSession, onSession, clearSession, api } from './api.js';
 import { h, fill, loadSprites, avatar, toast } from './ui.js';
 import { homePage, setupPage, joinPage, gamesPage, profilePage, aboutPage, authDialog } from './pages.js';
+import { adminPage } from './admin.js';
 import { gamePage } from './game.js';
 
 const root = document.getElementById('app'), account = document.getElementById('account'); let leave = null, shown = null;
 const setTitle = t => { document.title = t ? t + ' | UnrealChess' : 'UnrealChess: chess, but not as you know it'; };
 const ROUTES = [
   [/^\/?$/, homePage, ''], [/^\/modes$/, homePage, 'Modes'], [/^\/play\/([a-z0-9-]+)$/, setupPage, 'New game'], [/^\/game\/([a-f0-9-]{36})$/, gamePage, 'Game'],
-  [/^\/join\/([A-Fa-f0-9]{12})$/, joinPage, 'Join a game'], [/^\/games$/, gamesPage, 'My games'], [/^\/profile$/, profilePage, 'Profile'], [/^\/about$/, aboutPage, 'About']
+  [/^\/join\/([A-Fa-f0-9]{12})$/, joinPage, 'Join a game'], [/^\/games$/, gamesPage, 'My games'], [/^\/profile$/, profilePage, 'Profile'], [/^\/about$/, aboutPage, 'About'], [/^\/admin$/, adminPage, 'Fair play']
 ];
 export function navigate(hash, replace = false) {
   if (replace) { history.replaceState(null, '', hash); route(); } else if (location.hash === hash) route(); else location.hash = hash;
@@ -27,7 +28,7 @@ function route() {
   if (!first) root.focus({ preventScroll: true });
 }
 function paintAccount() {
-  const s = getSession();
+  const s = getSession(); document.getElementById('admin-link').hidden = !s?.account.admin;
   fill(account, s ? h('a', { class: 'me-link', href: '#/profile', 'aria-label': 'Profile: ' + s.account.username }, avatar(s.account), h('span', {}, s.account.username)) : h('button', { class: 'btn', type: 'button', onclick: () => authDialog() }, 'Sign in'));
 }
 onSession((s, reason) => { paintAccount(); if (reason === 'expired') { toast('Your session ended. Sign in again to carry on.', 'error'); authDialog('Your session ended. Sign in again to carry on.'); } });

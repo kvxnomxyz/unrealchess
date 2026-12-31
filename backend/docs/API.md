@@ -115,3 +115,20 @@ Read [REVIEW-AND-RATINGS.md](REVIEW-AND-RATINGS.md) for engine integration, clas
 ## Personality bots (v0.5.0)
 
 See [PERSONALITY-BOTS.md](PERSONALITY-BOTS.md). All five personality games use kind=solo. On personality bot turns use POST /bot, not /move. The game has personality, botState, botTargets and targetElo. Apply migration 0004 before deploying.
+
+## Fair play and admin (v0.6.0)
+
+Apply migration 0005 before deploying. The `ADMIN_USERNAME` variable names the one account that becomes admin on registration. Because this source is public, that name can only be registered with `setupCode`, matching the `ADMIN_SETUP_CODE` Worker secret; otherwise registration returns 403 `setup_code_required`. If the secret is not set, the name cannot be registered at all.
+
+The server stores the time taken for each move in human games and never sends it to players. When a human game ends, `src/anticheat.mjs` scores each side's timing. A score of 40 or more opens a report. Nothing is banned automatically.
+
+| Method | Path | Auth | Body / result |
+|---|---|---|---|
+| POST | /v1/games/:id/report | participant, finished human game | {} → {ok}; reports the opponent |
+| GET | /v1/admin/reports?status=open | admin | open, confirmed or cleared → {reports} |
+| POST | /v1/admin/reports/:gameId/:accountId | admin | {status?, engine?} → {ok} |
+| GET | /v1/admin/games/:id | admin | finished human game → Game |
+| GET | /v1/admin/accounts?q= | admin | {accounts} |
+| POST | /v1/admin/accounts/:id/ban | admin | {banned} → {ok}; also ends the player's open human games |
+
+Admin routes return 404 to everyone else. Banned accounts get 403 `banned`. `account.admin` is true only on the signed-in admin's own account.

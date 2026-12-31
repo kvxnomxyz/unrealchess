@@ -3,7 +3,7 @@
 **Chess, but not as you know it.** 37 sets of rules, odd bots, invite games and engine review.
 
 - `docs/` is the website. It is plain HTML, CSS and JavaScript with no build step, served by GitHub Pages.
-- `backend/` is the Cloudflare Worker API (v0.5.0). GitHub Pages cannot run it, so it is deployed separately.
+- `backend/` is the Cloudflare Worker API (v0.6.0). GitHub Pages cannot run it, so it is deployed separately.
 
 The website needs the API for sign-in and games. Without it, visitors only see the mode list and a notice.
 
@@ -37,6 +37,8 @@ npx wrangler secret put BINDB_FOLDER_ID
 
 The three BinDB secrets are only for profile pictures. Everything else works without them.
 
+To set up the admin account, run `npx wrangler secret put ADMIN_SETUP_CODE` and enter a long random code. Then register the name in `ADMIN_USERNAME` (`backend/wrangler.jsonc`) on the site with that code. The admin page checks games flagged for unfair play.
+
 Set `apiBase` in `docs/config.js` to the address Wrangler prints. A custom domain such as `api.unrealchess.space` is optional and needs the domain to be on Cloudflare. The Worker only answers websites listed in `ALLOWED_ORIGINS` in `backend/wrangler.jsonc`.
 
 Check that `/v1/health` on the API answers before you announce the site.
@@ -66,6 +68,7 @@ Open http://127.0.0.1:5173. Use port 5173, because the API only allows that loca
 | `docs/js/board.js` | Board, dragging, keyboard, animation |
 | `docs/js/game.js` | Live games, clocks, bots |
 | `docs/js/review.js` | Post-game review |
+| `docs/js/admin.js` | Fair play reports and bans |
 | `docs/js/pages.js` | Home, setup, games, profile, sign-in |
 | `docs/js/scenes.js` | Small picture for each mode |
 | `docs/js/modes-fallback.json` | Mode list shown when the API is down |
