@@ -1,0 +1,6 @@
+Stockfish 17.1 Lite single-threaded WebAssembly, GPL-3.0.
+Exact upstream npm package: stockfish@17.1.0, registry.npmjs.org/stockfish/-/stockfish-17.1.0.tgz.
+Complete corresponding source and build scripts:
+https://github.com/nmrugg/stockfish.js/tree/602fd7e1a571a2be71f242942db90483731f2a1f
+https://github.com/nmrugg/stockfish.js/archive/602fd7e1a571a2be71f242942db90483731f2a1f.tar.gz
+License: Copying.txt. No changes were made to these engine files.

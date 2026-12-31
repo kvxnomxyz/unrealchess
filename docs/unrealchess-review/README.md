@@ -1,0 +1,4 @@
+# UnrealChess review client
+Copy this whole folder to the static frontend's docs/unrealchess-review directory. Import reviewGame from engine.mjs. See ../docs/REVIEW-AND-RATINGS.md in the main repository.
+The Stockfish 17.1 Lite WASM and JavaScript files are unmodified official npm assets. Retain the stockfish/Copying.txt and stockfish/SOURCE.txt notices.
+The native engine worker is built from src/native-review-worker.mjs and its imports using esbuild, with chessops GPL-3.0-or-later. Corresponding source is the backend repo at https://github.com/kvxnomxyz/unrealchess-backend (or the combined UnrealChess repo containing this archive); build command: ./node_modules/.bin/esbuild src/native-review-worker.mjs --bundle --platform=browser --format=esm --minify --outfile=review-client/native-review-worker.js

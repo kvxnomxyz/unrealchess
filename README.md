@@ -1,0 +1,74 @@
+# UnrealChess
+
+**Chess, but not as you know it.** 37 sets of rules, odd bots, invite games and engine review.
+
+- `docs/` is the website. It is plain HTML, CSS and JavaScript with no build step, served by GitHub Pages.
+- `backend/` is the Cloudflare Worker API (v0.5.0). GitHub Pages cannot run it, so it is deployed separately.
+
+The website needs the API for sign-in and games. Without it, visitors only see the mode list and a notice.
+
+## 1. Put the website on GitHub Pages
+
+1. Push this folder to the `main` branch of `kvxnomxyz/unrealchess`.
+2. In the repository, open **Settings > Pages**, choose **Deploy from a branch**, then `main` and `/docs`.
+3. `docs/CNAME` sets the domain to `unrealchess.space`. Point that domain's DNS at GitHub Pages, then turn on **Enforce HTTPS**. To use `https://kvxnomxyz.github.io/unrealchess/` instead, delete `docs/CNAME`.
+
+## 2. Deploy the API
+
+You need Node.js 22.13 or later and a Cloudflare account. From `backend/`:
+
+```sh
+npm ci
+npx wrangler login
+npx wrangler d1 create unrealchess
+```
+
+Put the database ID it prints into `backend/wrangler.jsonc`, in place of the zeros. Then:
+
+```sh
+npx wrangler d1 migrations apply unrealchess --remote
+npx wrangler deploy
+npx wrangler secret put BINDB_API_KEY
+npx wrangler secret put BINDB_USERNAME
+npx wrangler secret put BINDB_FOLDER_ID
+```
+
+The three BinDB secrets are only for profile pictures. Everything else works without them.
+
+In the Cloudflare dashboard, add the custom domain `api.unrealchess.space` to the Worker. If you use another address, change `apiBase` in `docs/config.js`. The Worker only answers websites listed in `ALLOWED_ORIGINS` in `backend/wrangler.jsonc`.
+
+Check `https://api.unrealchess.space/v1/health` before you announce the site.
+
+## Run it on your computer
+
+```sh
+# Terminal 1
+cd backend
+npm ci
+npx wrangler d1 migrations apply unrealchess --local
+npm run dev
+
+# Terminal 2, from the repository root
+python3 -m http.server 5173 --bind 127.0.0.1 --directory docs
+```
+
+Open http://127.0.0.1:5173. Use port 5173, because the API only allows that local address.
+
+## Where things are
+
+| File | Purpose |
+|---|---|
+| `docs/config.js` | API address |
+| `docs/assets/pieces.svg` | All piece sprites. Colours are set in `docs/css/app.css` |
+| `docs/js/api.js` | Requests, session, avatars |
+| `docs/js/board.js` | Board, dragging, keyboard, animation |
+| `docs/js/game.js` | Live games, clocks, bots |
+| `docs/js/review.js` | Post-game review |
+| `docs/js/pages.js` | Home, setup, games, profile, sign-in |
+| `docs/js/scenes.js` | Small picture for each mode |
+| `docs/js/modes-fallback.json` | Mode list shown when the API is down |
+| `docs/unrealchess-review/` | Stockfish and review engine, supplied with the backend |
+
+## Licences
+
+The backend uses chessops and is GPL-3.0-or-later (`backend/LICENSE`). Stockfish 17.1 Lite is GPL-3.0; keep its notices in `docs/unrealchess-review/stockfish/`. The fonts are under the Open Font License, with a copy beside each font. The piece sprites were drawn for this project.
