@@ -3,7 +3,7 @@
 **Chess, but not as you know it.** 37 sets of rules, odd bots, invite games and engine review.
 
 - `docs/` is the website. It is plain HTML, CSS and JavaScript with no build step, served by GitHub Pages.
-- `backend/` is the Cloudflare Worker API (v0.8.0). GitHub Pages cannot run it, so it is deployed separately.
+- `backend/` is the Cloudflare Worker API (v0.8.1). GitHub Pages cannot run it, so it is deployed separately.
 - New accounts play three placement games, then get a Regular ELO (Classic) and a Mod ELO (all other two-player modes) and can search for opponents under Online (`docs/js/ranked.js`, `backend/src/rated.mjs`).
 
 The website needs the API for sign-in and games. Without it, visitors only see the mode list and a notice.
@@ -77,4 +77,4 @@ Open http://127.0.0.1:5173. Use port 5173, because the API only allows that loca
 
 ## Licences
 
-The backend uses chessops and is GPL-3.0-or-later (`backend/LICENSE`). Stockfish 17.1 Lite is GPL-3.0; keep its notices in `docs/unrealchess-review/stockfish/`. The fonts are under the Open Font License, with a copy beside each font. The piece sprites were drawn for this project.
+The backend uses chessops and is GPL-3.0-or-later (`backend/LICENSE`). Stockfish 17.1 Lite is GPL-3.0; keep its notices in `docs/unrealchess-review/stockfish/`. The fonts are under the Open Font License, with a copy beside each font. The piece sprites and move icons were drawn for this project. Opening names (`docs/assets/openings.json`) come from the public domain [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) list; rebuild them with `backend/scripts/build-openings.mjs`.

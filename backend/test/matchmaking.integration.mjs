@@ -10,6 +10,7 @@ async function place(p,loss,line=['f2f3','e7e5','g2g4','d8h4']){
   let g=await api('/v1/placement','POST',{},t,201);assert.equal(g.placement,i);assert.equal(g.targetElo,[300,550,900][i]);assert.equal(g.clocks,null);
   assert.equal((await api('/v1/placement','POST',{},t,201)).id,g.id,'an open game is resumed');
   for(const uci of line)g=await api('/v1/games/'+g.id+'/move','POST',{uci,revision:g.revision},t);
+  assert(g.history.every(m=>!('ms' in m)),'bot games have no move times');
   if(g.status==='active')g=await api('/v1/games/'+g.id+'/resign','POST',{revision:g.revision},t);
   if(i===2){const s=await api('/v1/placement','GET',undefined,t);assert.equal(s.rating,null);assert.equal(s.games[2].analysed,false);await api('/v1/placement','POST',{},t,409);}
   await api('/v1/games/'+g.id+'/review','POST',review(g,loss),t);
@@ -35,6 +36,7 @@ let g=await api('/v1/games/'+x.gameId,'GET',undefined,a.token);assert(g.rated&&!
 await api('/v1/games/'+g.id,'GET',undefined,c.token,404);
 const W=g.you==='white'?a:b,B=W===a?b:a;
 for(const [i,uci] of ['f2f3','e7e5','g2g4','d8h4'].entries())g=await api('/v1/games/'+g.id+'/move','POST',{uci,revision:g.revision},(i%2?B:W).token);
+assert(g.history.every(m=>Number.isInteger(m.ms)&&m.ms>=0),'move times are shown');
 assert.equal(g.winner,'black');assert.deepEqual([g.ratingChange.white.change,g.ratingChange.black.change],[-32,32]);
 // Reading a finished game again, from both sides at once, never pays out twice.
 await Promise.all([W,B,W,B].map(p=>api('/v1/games/'+g.id,'GET',undefined,p.token)));

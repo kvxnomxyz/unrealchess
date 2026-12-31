@@ -1,6 +1,7 @@
 // Board renderer for 8x8 and the 14x14 cross. Reports a chosen server-legal move; decides nothing itself.
-import { h, svg, piece, fill, cap } from './ui.js';
+import { h, svg, piece, fill } from './ui.js';
 import { FILES, parseMove } from './chess.js';
+import { KINDS, moveIcon } from './moves.js';
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -125,7 +126,8 @@ export class Board {
     this.arrows.replaceChildren(); const bm = parseMove(best);
     if (bm) this.arrow(bm);
     for (const m of this.drawn.values()) this.arrow(m, 'mine');
-    if (mark) { const [c, r] = this.view(mark.sq); this.overlay.append(h('span', { class: 'mark ' + mark.kind, title: cap(mark.kind), style: { left: (c + 1) / this.size * 100 + '%', top: r / this.size * 100 + '%' } }, mark.glyph)); }
+    this.squares.className = 'squares' + (mark ? ' rated ck-' + mark.kind : ''); this.overlay.querySelector('.mark')?.remove();
+    if (mark) { const [c, r] = this.view(mark.sq); this.overlay.append(h('span', { class: 'mark', title: KINDS[mark.kind].label, style: { left: (c + 1) / this.size * 100 + '%', top: r / this.size * 100 + '%' } }, moveIcon(mark.kind))); }
   }
   // Right-click a square to circle it, or drag to draw an arrow. Any left click clears them.
   draw(e) {

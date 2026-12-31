@@ -149,6 +149,10 @@ The range starts at 100 points, grows by 10 a second up to 600 and opens to ever
 
 Placement turns the average loss per move into an estimate, then weighs it against the three results (`src/rated.mjs`). It is capped at 1600. Bot moves and reviews come from the browser, so a cheater can inflate a placement; rated results between players correct it.
 
+### Move times (v0.8.1)
+
+In games between two people, each `history` entry has `ms`: the milliseconds from the opponent's move being saved to this move being saved. Bot games and older games leave it out.
+
 ### Two ratings (v0.8.0)
 
 `account.rating` is the Regular ELO (Classic Chess) and `account.modRating` the Mod ELO (every other two-player mode). Both start at the placement result and then move separately, each with its own game count. `GET /v1/placement` adds `rating.mod` with the same fields as the regular rating.

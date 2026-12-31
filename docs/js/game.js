@@ -5,13 +5,15 @@ import { positionAt, parseMove, resultText } from './chess.js';
 import { Board } from './board.js';
 import { scene } from './scenes.js';
 import { BotEngine, pickPersonalityMove, planPersonalityPremove } from './engine.js';
-import { reviewPanel, GLYPH } from './review.js';
+import { reviewPanel } from './review.js';
+import { KINDS, moveIcon, notation, spent, scoreText } from './moves.js';
+import { openingsOf } from './openings.js';
 
 const ORDER = ['pawn', 'knight', 'bishop', 'rook', 'queen'];
 const clockText = ms => { const s = Math.max(0, ms) / 1000, m = Math.floor(s / 60); return s < 20 ? s.toFixed(1) : m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0') : m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
 
 export function gamePage(root, id, { navigate, setTitle }) {
-  let game = null, received = 0, ply = null, sending = false, dead = false, pollTimer = 0, botTimer = 0, botBusy = false, botRun = true, botError = null, speed = 900, retries = 0, expiring = false, planFor = -1, review = null, reported = false, premove = null;
+  let game = null, received = 0, ply = null, sending = false, dead = false, pollTimer = 0, botTimer = 0, botBusy = false, botRun = true, botError = null, speed = 900, retries = 0, expiring = false, planFor = -1, review = null, reported = false, premove = null, openings = [];
   const life = new AbortController(), engine = new BotEngine();
   const board = new Board({ onMove: play, onSelect: () => paintPockets(), onPremove: m => { premove = m; render(); } });
 
@@ -36,7 +38,7 @@ export function gamePage(root, id, { navigate, setTitle }) {
     if (ended) sound('end'); else if (grew) { const m = next.history.at(-1); if (m.color !== next.you) sound(next.check ? 'check' : m.capture ? 'capture' : 'move'); }
     if (game.status !== 'active') premove = null;
     if (ended && game.ratingChange?.[game.you]) updateAccount({ [game.pool === 'mod' ? 'modRating' : 'rating']: game.ratingChange[game.you].after });
-    render(animate && !first); if (ended) gameOver();
+    render(animate && !first); if (ended) gameOver(); if (first || grew) nameOpening();
     if (premove && game.humanCanMove) {
       const want = premove, uci = game.legalMoves.map(parseMove).filter(m => m?.from === want.from && m.to === want.to); premove = null;
       const m = uci.find(x => x.promotion === 'queen') || uci[0]; if (m) { play({ ...m, dragged: true }); return; }
@@ -44,6 +46,8 @@ export function gamePage(root, id, { navigate, setTitle }) {
     }
     schedule();
   }
+  // The name is a nicety: without the list the moves still show.
+  async function nameOpening() { const g = game, found = await openingsOf(g).catch(() => []); if (!dead && g.history.length === game.history.length) { openings = found; paintMoves(); } return found; }
   const refresh = async () => { try { accept(await api('/v1/games/' + id, 'GET', undefined, { signal: life.signal })); return true; } catch (e) { if (e.name === 'AbortError') return false; if (!game) fail(e); else if (e.code !== 'offline') showError(e); return false; } };
   function fail(e) {
     if (dead || !getSession()) return;
@@ -107,13 +111,13 @@ export function gamePage(root, id, { navigate, setTitle }) {
 
   function render(animate = false) {
     if (!game || dead) return;
-    const n = current(), pos = positionAt(game, n), now = isLive(), shown = now ? game.board : pos.board, row = review?.data?.moves[n - 1];
+    const n = current(), pos = positionAt(game, n), now = isLive(), shown = now ? game.board : pos.board, row = review?.data?.moves[n - 1], kind = review?.kinds?.[n - 1];
     const turn = now ? game.turn : pos.turn, checked = now ? game.check : pos.check, king = checked && Object.entries(shown).find(([, p]) => p.role === 'king' && p.color === turn)?.[0], lm = parseMove(pos.move?.uci);
     board.set({
       size: game.boardSize, valid: game.validSquares, board: shown, legal: game.legalMoves, last: pos.move?.uci, check: king || null,
-      interactive: now && game.humanCanMove && !sending, pre: now ? premove : null, premoveColor: now && game.status === 'active' && game.you && !game.humanCanMove && !botError ? game.you : null, best: row && row.bestMove && row.bestMove !== row.uci ? row.bestMove : null,
+      interactive: now && game.humanCanMove && !sending, pre: now ? premove : null, premoveColor: now && game.status === 'active' && game.you && !game.humanCanMove && !botError ? game.you : null, best: row && kind !== 'book' && row.bestMove && row.bestMove !== row.uci ? row.bestMove : null,
       // The better move is an alternative to the played one, so it is only drawn, never played.
-      mark: row && lm ? { sq: lm.to, kind: row.classification, glyph: GLYPH[row.classification] } : null
+      mark: row && lm ? { sq: lm.to, kind } : null
     }, { animate });
     paintEval(row); paintPlates(pos); paintStatus(); paintInfo(); paintMoves(); paintActions();
   }
@@ -192,13 +196,17 @@ export function gamePage(root, id, { navigate, setTitle }) {
   function paintMoves() {
     const cols = colors(), rows = []; let lastCol = 99;
     game.history.forEach((m, i) => { const c = cols.indexOf(m.color); if (c <= lastCol) rows.push([]); lastCol = c; rows.at(-1)[c] = i; });
-    const had = moves.contains(document.activeElement);
-    fill(moves, rows.length ? h('ol', { class: cols.length > 2 ? 'quad' : '' }, rows.map(r => h('li', {}, cols.map((_, c) => {
-      if (r[c] === undefined) return h('span', {}); const i = r[c], m = game.history[i], k = review?.data?.moves[i]?.classification;
-      return h('button', { type: 'button', class: (current() === i + 1 ? 'on ' : '') + (k ? 'k-' + k : ''), 'aria-current': current() === i + 1 ? 'true' : null, onclick: () => go(i + 1) }, cols.length > 2 && h('i', { class: 'dot ' + m.color }), m.san.replace(/^([A-Z]?)([a-n]\d+)-/, '$1$2 '), k && h('em', { title: cap(k) }, GLYPH[k]));
-    })))) : h('p', { class: 'quiet' }, 'Moves will appear here.'));
+    const had = moves.contains(document.activeElement), n = current(), two = cols.length === 2, timed = two && game.history.some(m => m.ms !== undefined), slowest = Math.max(...game.history.map(m => m.ms || 0), 1);
+    const name = openings[Math.min(n, openings.length) - 1], score = scoreText(game);
+    const move = i => {
+      const m = game.history[i], k = review?.kinds?.[i], on = n === i + 1;
+      return h('button', { type: 'button', class: on ? 'on' : '', 'aria-current': on ? 'true' : null, 'aria-label': cap(m.color) + ' ' + m.san + (k ? ', ' + KINDS[k].label : ''), title: k ? KINDS[k].label : null, onclick: () => go(i + 1) }, !two && h('i', { class: 'dot ' + m.color }), k && moveIcon(k), h('span', { class: 'san' }, notation(m)));
+    };
+    const time = i => { const ms = game.history[i]?.ms; return h('span', { class: 'spent' }, ms !== undefined && [spent(ms), h('i', { style: { width: Math.max(3, ms / slowest * 100) + '%' } })]); };
+    fill(moves, name && h('p', { class: 'opening' }, moveIcon('book'), name), rows.length ? h('ol', { class: (two ? '' : 'quad') + (timed ? 'timed' : '') }, rows.map(r => h('li', {}, cols.map((_, c) => r[c] === undefined ? h('span', {}) : move(r[c])), timed && h('div', { class: 'times' }, r.map(time))))) : h('p', { class: 'quiet' }, 'Moves will appear here.'),
+      game.status === 'finished' && rows.length > 0 && h('p', { class: 'result' }, score && h('b', {}, score), resultText(game)));
     const on = moves.querySelector('.on'); if (on) { moves.scrollTop += on.getBoundingClientRect().top - moves.getBoundingClientRect().top - moves.clientHeight / 2; if (had) on.focus({ preventScroll: true }); }
-    const n = current(), end = game.history.length, b = (label, name, to, off) => h('button', { type: 'button', class: 'btn', 'aria-label': label, title: label, disabled: off, onclick: () => go(to) }, icon(name));
+    const end = game.history.length, b = (label, name, to, off) => h('button', { type: 'button', class: 'btn', 'aria-label': label, title: label, disabled: off, onclick: () => go(to) }, icon(name));
     fill(nav, b('First position', 'first', 0, n === 0), b('Previous move', 'prev', n - 1, n === 0), b('Next move', 'next', n + 1, n === end), b('Latest position', 'last', end, n === end));
   }
 
@@ -249,7 +257,7 @@ export function gamePage(root, id, { navigate, setTitle }) {
   function openReview() {
     over.hidden = true;
     reviewBox.hidden = reviewTail.hidden = false; side.hidden = info.hidden = actions.hidden = true;
-    review = reviewPanel(reviewBox, reviewTail, game, { go, onData: () => render(), close: () => { review?.stop(); review = null; reviewBox.hidden = reviewTail.hidden = true; side.hidden = info.hidden = actions.hidden = false; ply = null; render(); } });
+    review = reviewPanel(reviewBox, reviewTail, game, { go, openings: nameOpening, onData: () => render(), close: () => { review?.stop(); review = null; reviewBox.hidden = reviewTail.hidden = true; side.hidden = info.hidden = actions.hidden = false; ply = null; render(); } });
     render(); reviewBox.parentNode.scrollTop = 0;
   }
 

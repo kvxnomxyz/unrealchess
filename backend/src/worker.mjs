@@ -8,7 +8,7 @@ import {validProvider,normalizeUsername,fetchRatings} from './ratings.mjs';
 import {settingsFields,defaultsFor,validateSettings,botSeats,supportedKind,botStrength,newClocks,elapsedClocks} from './settings.mjs';
 import {poolOf,ANY_MOD,PLACEMENT_ELO,RATED_CLOCKS,FIRST_MOVE_MS,ratingChange,searchRange,placementLoss,placementRating} from './rated.mjs';
 
-const API='0.8.0', DAY=86400000;
+const API='0.8.1', DAY=86400000;
 class HttpError extends Error{constructor(status,code,message){super(message);this.status=status;this.code=code;}}
 const bad=(status,code,message)=>{throw new HttpError(status,code,message)}
 const json=(obj,status=200)=>new Response(JSON.stringify(obj),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -140,7 +140,7 @@ async function gameView(env,g,a){
  }
  const info=boardInfo(p),at=now(),clocks=elapsedClocks(gameClocks(g),p.turn,g.status==='active'?g.turn_started_at:null,at);
 
- return {id:g.id,code:g.code,mode:g.mode,kind:g.kind,status:g.status,revision:g.revision,fen:g.fen,startFen:g.start_fen,board:boardView(p),turn:p.turn,check:isChecked(p),history:history.map(({ms,...m})=>m),winner:g.winner,reason:g.reason,material,targetElo:bots.length===1?botTargets[bots[0]]:null,botTargets,personality:m.personality??null,botState:publicBotState(state,p.turn),settings,clocks,serverNow:at,turnStartedAt:g.turn_started_at,pockets:p.pockets?{white:{...p.pockets.white},black:{...p.pockets.black}}:null,legalMoves:canMove?legalMoves(p):[],you:color,canMove,humanCanMove,isBotTurn:g.status==='active'&&isBotTurn,botColor:bots.length===1?bots[0]:null,botColors:bots,engine:preferredEngine(m,rule),serverBot:'unreal-bot',uciChess960:!!m.uciChess960,checkCounts:(rule.checksToWin||m.rules==='3check')?checksGiven(history):null,checksToWin:rule.checksToWin||(m.rules==='3check'?3:null),unrated:!g.rated,rated:!!g.rated,pool:poolOf(g.mode),placement:g.placement??null,ratingChange:g.rating_json&&g.rating_json!=='{}'?JSON.parse(g.rating_json):null,firstMoveBy:g.rated&&g.status==='active'&&history.length<2?g.turn_started_at+FIRST_MOVE_MS:null,players,...info,createdAt:g.created_at,updatedAt:g.updated_at};
+ return {id:g.id,code:g.code,mode:g.mode,kind:g.kind,status:g.status,revision:g.revision,fen:g.fen,startFen:g.start_fen,board:boardView(p),turn:p.turn,check:isChecked(p),history,winner:g.winner,reason:g.reason,material,targetElo:bots.length===1?botTargets[bots[0]]:null,botTargets,personality:m.personality??null,botState:publicBotState(state,p.turn),settings,clocks,serverNow:at,turnStartedAt:g.turn_started_at,pockets:p.pockets?{white:{...p.pockets.white},black:{...p.pockets.black}}:null,legalMoves:canMove?legalMoves(p):[],you:color,canMove,humanCanMove,isBotTurn:g.status==='active'&&isBotTurn,botColor:bots.length===1?bots[0]:null,botColors:bots,engine:preferredEngine(m,rule),serverBot:'unreal-bot',uciChess960:!!m.uciChess960,checkCounts:(rule.checksToWin||m.rules==='3check')?checksGiven(history):null,checksToWin:rule.checksToWin||(m.rules==='3check'?3:null),unrated:!g.rated,rated:!!g.rated,pool:poolOf(g.mode),placement:g.placement??null,ratingChange:g.rating_json&&g.rating_json!=='{}'?JSON.parse(g.rating_json):null,firstMoveBy:g.rated&&g.status==='active'&&history.length<2?g.turn_started_at+FIRST_MOVE_MS:null,players,...info,createdAt:g.created_at,updatedAt:g.updated_at};
 }
 async function createGame(req,env,a){
  const d=await body(req),m=getMode(d.mode),kind=d.kind;
