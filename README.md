@@ -3,7 +3,8 @@
 **Chess, but not as you know it.** 37 sets of rules, odd bots, invite games and engine review.
 
 - `docs/` is the website. It is plain HTML, CSS and JavaScript with no build step, served by GitHub Pages.
-- `backend/` is the Cloudflare Worker API (v0.6.0). GitHub Pages cannot run it, so it is deployed separately.
+- `backend/` is the Cloudflare Worker API (v0.7.0). GitHub Pages cannot run it, so it is deployed separately.
+- New accounts play three placement games, then get a rating and can search for opponents under Online (`docs/js/ranked.js`, `backend/src/rated.mjs`).
 
 The website needs the API for sign-in and games. Without it, visitors only see the mode list and a notice.
 

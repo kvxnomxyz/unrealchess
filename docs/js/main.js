@@ -2,13 +2,14 @@ import { restoreSession, getSession, onSession, clearSession, api } from './api.
 import { h, fill, loadSprites, avatar, toast, icon } from './ui.js';
 import { homePage, modesPage, setupPage, joinPage, gamesPage, profilePage, aboutPage, authDialog } from './pages.js';
 import { adminPage } from './admin.js';
+import { placementPage, onlinePage } from './ranked.js';
 import { gamePage } from './game.js';
 
 const root = document.getElementById('app'), account = document.getElementById('account'); let leave = null, shown = null;
 const setTitle = t => { document.title = t ? t + ' | UnrealChess' : 'UnrealChess: chess, but not as you know it'; };
 const ROUTES = [
   [/^\/?$/, homePage, ''], [/^\/modes$/, modesPage, 'Modes'], [/^\/play\/([a-z0-9-]+)$/, setupPage, 'New game'], [/^\/game\/([a-f0-9-]{36})$/, gamePage, 'Game'],
-  [/^\/join\/([A-Fa-f0-9]{12})$/, joinPage, 'Join a game'], [/^\/games$/, gamesPage, 'My games'], [/^\/profile$/, profilePage, 'Profile'], [/^\/about$/, aboutPage, 'About'], [/^\/admin$/, adminPage, 'Fair play']
+  [/^\/join\/([A-Fa-f0-9]{12})$/, joinPage, 'Join a game'], [/^\/placement$/, placementPage, 'Placement'], [/^\/online(?:\/(\d+\+\d+))?$/, onlinePage, 'Play online'], [/^\/games$/, gamesPage, 'My games'], [/^\/profile$/, profilePage, 'Profile'], [/^\/about$/, aboutPage, 'About'], [/^\/admin$/, adminPage, 'Fair play']
 ];
 export function navigate(hash, replace = false) {
   if (replace) { history.replaceState(null, '', hash); route(); } else if (location.hash === hash) route(); else location.hash = hash;
@@ -21,7 +22,7 @@ function route() {
   const path = location.hash.slice(1) || '/', first = shown === null; leave?.(); leave = null; shown = path;
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
   const hit = ROUTES.map(([re, page, title]) => [re.exec(path), page, title]).find(x => x[0]);
-  root.className = hit ? hit[1].name : ''; for (const a of document.querySelectorAll('.top nav a, .rail>a:not(.rail-brand)')) { if (a.getAttribute('href') === '#' + path || (a.dataset.icon === 'play' && path.startsWith('/play/'))) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  root.className = hit ? hit[1].name : ''; for (const a of document.querySelectorAll('.top nav a, .rail>a:not(.rail-brand)')) { if (a.getAttribute('href') === '#' + path || (a.dataset.icon === 'globe' && /^\/(online|placement)/.test(path)) || (a.dataset.icon === 'play' && path.startsWith('/play/'))) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   if (!hit) { document.body.dataset.view = 'app'; setTitle('Not found'); fill(root, h('section', { class: 'empty page' }, h('h1', {}, 'Nothing on this square'), h('p', {}, 'The page does not exist.'), h('a', { class: 'btn primary', href: '#/' }, 'Go home'))); return; }
   document.body.dataset.view = hit[1] === homePage ? 'home' : hit[1] === gamePage ? 'game' : 'app'; setTitle(hit[2]); fill(root); leave = hit[1](root, hit[0][1], { navigate, setTitle, signOut }) || null;
   scrollTo({ top: 0, behavior: 'instant' });

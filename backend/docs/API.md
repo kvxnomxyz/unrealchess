@@ -132,3 +132,19 @@ The server stores the time taken for each move in human games and never sends it
 | POST | /v1/admin/accounts/:id/ban | admin | {banned} → {ok}; also ends the player's open human games |
 
 Admin routes return 404 to everyone else. Banned accounts get 403 `banned`. `account.admin` is true only on the signed-in admin's own account.
+
+## Placement, matchmaking and ratings (v0.7.0)
+
+Accounts only; guests get 403 `guest_not_allowed`. `account.rating` is null until placement is complete.
+
+- `GET /v1/placement`: the three games (`elo` 300, 550, 900) with `status`, `result`, `analysed`, plus `rating` once known. The rating is created here when all three games are finished and reviewed.
+- `POST /v1/placement` `{}`: returns the open placement game or starts the next one. 409 `analysis_pending` when all are finished but not reviewed, 409 `already_placed` when rated.
+- Review each finished game through `POST /v1/games/:id/review` as usual. A game without moves needs no review.
+- `POST /v1/matchmaking` `{"clock":"3+2"|"10+0"|"15+10"}`: call every two seconds while searching. Returns `searching` with the current `range` (null means any rating) or `matched` with `gameId`. Searches unseen for 8 seconds are dropped. 409 `placement_required` without a rating.
+- `DELETE /v1/matchmaking`: stop. Returns `gameId` if a game had already been made.
+
+Game views add `rated`, `placement` (0 to 2 or null), `ratingChange` (`{white:{before,after,change},black:{...}}`) and `firstMoveBy`. In a rated game each side has 30 seconds for its first move; until both have moved, leaving cancels the game without a rating change.
+
+The range starts at 100 points, grows by 10 a second up to 600 and opens to everyone after 90 seconds. It must suit both players. Ratings use Elo with K 64 for the first 10 games, 32 up to 30, then 20, and never drop below 100.
+
+Placement turns the average loss per move into an estimate, then weighs it against the three results (`src/rated.mjs`). It is capped at 1600. Bot moves and reviews come from the browser, so a cheater can inflate a placement; rated results between players correct it.

@@ -74,7 +74,7 @@ assert.equal(fourbots.turn,'red');assert.equal(fourbots.history.length,12);
 // Construct an allowed two-player custom position and exercise a novel win condition.
 let first=await api('/v1/games','POST',{kind:'solo',mode:'first-blood',fen:'4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1'},a.token,201);
 first=await api('/v1/games/'+first.id+'/move','POST',{uci:'e4d5',revision:0},a.token);assert.equal(first.reason,'first_capture');assert.equal(first.winner,'white');
-assert.equal((await api('/v1/health')).version,'0.6.0');
+assert.equal((await api('/v1/health')).version,'0.7.0');
 // Schema for every mode; actual configuration returned on game creation.
 const schema=await api('/v1/modes/standard/settings?kind=bots');assert(schema.fields.some(f=>f.key==='botEloByColor'));assert.equal(schema.defaults.timeSeconds,0);
 const fourSchema=await api('/v1/modes/four-player/settings?kind=solo');assert.equal(fourSchema.customFen,false);assert.equal(fourSchema.defaults.promotionRank,8);

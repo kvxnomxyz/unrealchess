@@ -15,7 +15,7 @@ export const guest = () => api('/v1/auth/guest', 'POST', {});
 let authOpen = null;
 export function authDialog(reason, tab = 'login') {
   return authOpen ??= new Promise(resolve => {
-    let mode = tab;
+    let mode = tab, made = false;
     const error = h('p', { class: 'form-error', role: 'alert' }), user = h('input', { id: 'au', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, minlength: '3', maxlength: '24', pattern: '[a-zA-Z0-9_]+', title: 'Letters, numbers and underscores' }), pass = h('input', { id: 'ap', name: 'password', type: 'password', required: true, minlength: '12', maxlength: '128' }), keep = h('input', { type: 'checkbox' }), hint = h('p', { class: 'hint' }), submit = h('button', { class: 'btn primary', type: 'submit' }), setup = h('input', { id: 'as', type: 'password', autocomplete: 'off', maxlength: '128' }), setupBox = h('div', { class: 'field', hidden: true }, h('label', { for: 'as' }, 'Setup code'), setup);
     const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Account' }, [['login', 'Sign in'], ['register', 'Create account']].map(([v, t]) => h('button', { type: 'button', 'data-v': v, onclick: () => { mode = v; paint(); } }, t)));
     const guestButton = h('button', { class: 'btn', type: 'button', onclick: () => go(guest) }, 'Continue as guest');
@@ -28,10 +28,14 @@ export function authDialog(reason, tab = 'login') {
     }
     async function go(call) {
       error.textContent = ''; submit.disabled = guestButton.disabled = true;
-      try { const s = await call(); setSession(s, keep.checked); d.close(); toast('Signed in as ' + s.account.username + '.'); }
+      const joining = mode === 'register' && call !== guest;
+      try { const s = await call(); made = joining; setSession(s, keep.checked); d.close(); toast('Signed in as ' + s.account.username + '.'); }
       catch (e) { error.textContent = e.message; if (e.code === 'setup_code_required') { setupBox.hidden = false; setup.focus(); } } finally { submit.disabled = guestButton.disabled = false; }
     }
-    d.addEventListener('close', () => { pass.value = setup.value = ''; d.remove(); authOpen = null; resolve(!!getSession()); });
+    d.addEventListener('close', () => { pass.value = setup.value = ''; d.remove(); authOpen = null;
+      // A new account goes to its placement games first, unless a friend is waiting for it to join.
+      if (made && !location.hash.startsWith('#/join/')) { history.pushState(null, '', '#/placement'); dispatchEvent(new HashChangeEvent('hashchange')); }
+      resolve(!!getSession()); });
     paint(); document.body.append(d); d.showModal(); user.focus();
   });
 }
@@ -100,7 +104,7 @@ export function setupPage(root, id, { navigate, setTitle }) {
     const start = previewOf(mode), board = new Board(), show = fen => { let p = start; if (fen) { try { p = { size: 8, valid: null, ...parseFen(fen) }; } catch { /* keep the usual start until the FEN is readable */ } } board.set({ ...p, legal: [], interactive: false }, { animate: false }); }; preview = show;
     const seat = (name, color) => h('div', { class: 'plate' }, h('span', { class: 'avatar' }, piece(color, 'pawn')), h('div', { class: 'who' }, h('div', { class: 'name' }, h('b', {}, name)))), top = h('div', { class: 'plate-slot' }), low = h('div', { class: 'plate-slot' });
     seats = k => { if (id === 'four-player') return; fill(top, seat(k === 'human' ? 'Your friend' : mode.human || mode.bots ? 'Bot' : mode.name, 'black')); fill(low, seat(k === 'bots' ? 'Bot' : getSession()?.account.username || 'You', 'white')); };
-    fill(root, h('section', { class: 'game setup' }, h('div', { class: 'table' }, top, h('div', { class: 'board-row' }, h('div', { class: 'board-wrap' }, board.el)), low), h('aside', { class: 'side' }, h('div', { class: 'side-top' }, scene(id), h('div', {}, h('h1', {}, mode.name), h('p', {}, mode.description)), h('a', { class: 'btn', href: '#/modes' }, 'Change mode')), !m.live && offline(() => navigate('#/play/' + id, true)), kinds.length > 1 ? seg : null, body)));
+    fill(root, h('section', { class: 'game setup' }, h('div', { class: 'table' }, top, h('div', { class: 'board-row' }, h('div', { class: 'board-wrap' }, board.el)), low), h('aside', { class: 'side' }, h('div', { class: 'side-top' }, scene(id), h('div', {}, h('h1', {}, mode.name), h('p', {}, mode.description)), h('a', { class: 'btn', href: '#/modes' }, 'Change mode'), id === 'standard' && h('a', { class: 'btn', href: '#/online' }, 'Play a rated game online')), !m.live && offline(() => navigate('#/play/' + id, true)), kinds.length > 1 ? seg : null, body)));
     show();
     async function choose(k) {
       kind = k; seats(k); const n = ++run; for (const b of seg.children) b.setAttribute('aria-pressed', String(b.dataset.v === k));
@@ -169,7 +173,7 @@ export function joinPage(root, code, { navigate }) {
 
 // ---------- my games ----------
 const STATUS = { waiting: 'Waiting for a player', active: 'In progress', finished: 'Finished' };
-const gameList = games => h('ul', { class: 'games' }, games.map(g => h('li', {}, h('a', { href: '#/game/' + g.id }, scene(g.mode), h('div', {}, h('b', {}, modeName(g.mode)), h('span', {}, { solo: 'Against a bot', human: 'Against a friend', bots: 'Bots only' }[g.kind])), h('div', { class: 'when' }, h('b', { class: g.status }, g.status === 'finished' && g.winner ? cap(g.winner) + ' won' : STATUS[g.status]), h('span', {}, ago(g.updated_at)))))));
+const gameList = games => h('ul', { class: 'games' }, games.map(g => h('li', {}, h('a', { href: '#/game/' + g.id }, scene(g.mode), h('div', {}, h('b', {}, modeName(g.mode)), h('span', {}, g.rated ? 'Rated game' : g.placement !== null && g.placement !== undefined ? 'Placement game ' + (g.placement + 1) : { solo: 'Against a bot', human: 'Against a friend', bots: 'Bots only' }[g.kind])), h('div', { class: 'when' }, h('b', { class: g.status }, g.status === 'finished' && g.winner ? cap(g.winner) + ' won' : STATUS[g.status]), h('span', {}, ago(g.updated_at)))))));
 export function gamesPage(root) {
   let dead = false; const box = h('div');
   fill(root, h('section', { class: 'page' }, h('div', { class: 'row between' }, h('h1', {}, 'My games'), h('a', { class: 'btn primary', href: '#/play/standard' }, 'New game')), box));
@@ -189,9 +193,9 @@ export function gamesPage(root) {
 const POOL = { chess960_daily: 'Chess960 daily', kingOfTheHill: 'King of the Hill', racingKings: 'Racing Kings', threeCheck: 'Three Check', ultraBullet: 'UltraBullet' };
 export function profilePage(root, _, { navigate, signOut }) {
   let dead = false; const s = getSession();
-  if (!s) { fill(root, h('section', { class: 'empty page' }, h('h1', {}, 'Your profile'), h('p', {}, 'Sign in to add a picture and your ratings.'), h('button', { class: 'btn primary', type: 'button', onclick: async () => { if (await authDialog()) navigate('#/profile', true); } }, 'Sign in'))); return; }
+  if (!s) { fill(root, h('section', { class: 'empty page' }, h('h1', {}, 'Your profile'), h('p', {}, 'Sign in to add a picture and your ratings.'), h('button', { class: 'btn primary', type: 'button', onclick: async () => { if (await authDialog() && !dead) navigate('#/profile', true); } }, 'Sign in'))); return; }
   const a = s.account, face = h('div', { class: 'face' }, avatar(a, 'large')), note = h('p', { class: 'hint', role: 'status' }), file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', id: 'pic', class: 'sr', disabled: a.guest, onchange: upload }), label = h('label', { class: 'btn', for: 'pic' }, 'Change picture'), ratings = h('section', { class: 'ratings' });
-  fill(root, h('section', { class: 'page profile' }, h('div', { class: 'me' }, face, h('div', {}, h('h1', {}, a.username), h('p', {}, a.guest ? 'Guest session. It ends ' + new Date(s.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) + ', and its games go with it.' : 'All UnrealChess games are unrated.'), h('div', { class: 'row' }, a.guest ? h('button', { class: 'btn primary', type: 'button', onclick: async () => { const old = getSession()?.token; await authDialog('A new account starts empty. Your guest games stay with the guest session.', 'register'); if (getSession()?.token !== old) navigate('#/profile', true); } }, 'Create account') : [file, label], h('button', { class: 'btn', type: 'button', onclick: signOut }, 'Sign out')), note)), ratings));
+  fill(root, h('section', { class: 'page profile' }, h('div', { class: 'me' }, face, h('div', {}, h('h1', {}, a.username), h('p', {}, a.guest ? 'Guest session. It ends ' + new Date(s.expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) + ', and its games go with it.' : a.rating ? 'UnrealChess rating: ' + a.rating : 'No UnrealChess rating yet.'), h('div', { class: 'row' }, !a.guest && h('a', { class: 'btn primary', href: a.rating ? '#/online' : '#/placement' }, a.rating ? 'Play online' : 'Get your rating'), a.guest ? h('button', { class: 'btn primary', type: 'button', onclick: async () => { const old = getSession()?.token; await authDialog('A new account starts empty. Your guest games stay with the guest session.', 'register'); if (!dead && getSession()?.token !== old) navigate('#/profile', true); } }, 'Create account') : [file, label], h('button', { class: 'btn', type: 'button', onclick: signOut }, 'Sign out')), note)), ratings));
   if (!a.guest) api('/v1/health').then(x => { if (!dead && x.storage !== 'configured') { file.disabled = true; label.hidden = true; note.textContent = 'Picture uploads are not set up on this server yet.'; } }).catch(() => {});
 
   async function upload() {
@@ -228,8 +232,8 @@ export function profilePage(root, _, { navigate, signOut }) {
 
 export function aboutPage(root) {
   const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
-  fill(root, h('section', { class: 'page prose' }, h('h1', {}, 'About UnrealChess'), h('p', {}, 'Every move is checked by our server, so both players always see the same game. All games are unrated.'),
-    h('h2', {}, 'What we store'), h('p', {}, 'Your username, a hashed password, your games, reviews and any ratings you import. Your sign-in is kept in this browser and cleared when you sign out.'),
+  fill(root, h('section', { class: 'page prose' }, h('h1', {}, 'About UnrealChess'), h('p', {}, 'Every move is checked by our server, so both players always see the same game. Games you find through Play online are rated. Everything else is unrated.'),
+    h('h2', {}, 'What we store'), h('p', {}, 'Your username, a hashed password, your games, your UnrealChess rating, reviews and any ratings you import. Your sign-in is kept in this browser and cleared when you sign out.'),
     h('h2', {}, 'Fair play'), h('p', {}, 'In games between two players, we record how long each move takes and look for patterns that suggest engine help. A person checks every flag before anyone is banned. You can report an opponent after a game.'),
     h('h2', {}, 'Open source'), h('p', {}, 'The engine is Stockfish 17.1 Lite, under the GPL version 3. Read the ', link('unrealchess-review/stockfish/Copying.txt', 'licence'), ' and ', link('unrealchess-review/stockfish/SOURCE.txt', 'source details'), '. Variant rules use chessops, under the GPL version 3 or later. The site’s ', link('https://github.com/kvxnomxyz/unrealchess', 'source code'), ' is on GitHub.'),
     h('p', {}, 'Type: Anybody and Instrument Sans, under the Open Font License. The chess pieces were drawn for UnrealChess.')));

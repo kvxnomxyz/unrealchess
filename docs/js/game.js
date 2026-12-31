@@ -1,5 +1,5 @@
 // The live game screen: polling, clocks, bot turns, move list and review.
-import { api, loadModes, modeById, modeName, onSession, getSession, customFen, rememberFen } from './api.js';
+import { api, loadModes, modeById, modeName, onSession, getSession, updateAccount, customFen, rememberFen } from './api.js';
 import { h, fill, piece, avatar, icon, boardDialog, toast, showError, confirmDialog, copyText, cap, plural, sound, isMuted, setMuted } from './ui.js';
 import { positionAt, parseMove, resultText } from './chess.js';
 import { Board } from './board.js';
@@ -35,6 +35,7 @@ export function gamePage(root, id, { navigate, setTitle }) {
     if (grew && isLive()) ply = null;
     if (ended) sound('end'); else if (grew) { const m = next.history.at(-1); if (m.color !== next.you) sound(next.check ? 'check' : m.capture ? 'capture' : 'move'); }
     if (game.status !== 'active') premove = null;
+    if (ended && game.ratingChange?.[game.you]) updateAccount({ rating: game.ratingChange[game.you].after });
     render(animate && !first); if (ended) gameOver();
     if (premove && game.humanCanMove) {
       const want = premove, uci = game.legalMoves.map(parseMove).filter(m => m?.from === want.from && m.to === want.to); premove = null;
@@ -119,13 +120,16 @@ export function gamePage(root, id, { navigate, setTitle }) {
 
   const colors = () => modeById(game.mode)?.colors || Object.keys(game.players);
   function nameOf(c) { const p = game.players[c]; if (!p) return 'Waiting for a player'; const m = modeById(game.mode); return p.bot && m && !m.human && !m.bots ? m.name : p.username; }
+  const signed = n => (n > 0 ? '+' : '') + n;
+  function ratingOf(c, p) { const r = game.ratingChange?.[c]; return r ? r.after + ' (' + signed(r.change) + ')' : p.rating ?? ''; }
+  const placed = () => game.placement !== null && game.placement !== undefined;
   function plate(c) {
     const p = game.players[c], out = game.eliminated?.find(e => e.color === c), target = game.botTargets?.[c], taken = {}, material = game.material;
     if (game.boardSize === 8) for (const m of game.history.slice(0, current())) if (m.color === c && m.capture) taken[m.capture] = (taken[m.capture] || 0) + 1;
     const other = c === 'white' ? 'black' : 'white', lead = game.boardSize === 8 && isLive() && !game.pockets ? material[c] - material[other] : 0;
     return h('div', { class: 'plate ' + c + (game.status === 'active' && game.turn === c ? ' turn' : '') + (out ? ' out' : ''), 'data-color': c },
       p ? avatar(p) : h('span', { class: 'avatar' }),
-      h('div', { class: 'who' }, h('div', { class: 'name' }, h('b', { title: nameOf(c) }, nameOf(c)), h('span', {}, out ? 'out: ' + out.reason : target !== undefined ? 'target ' + target : game.you === c ? 'you' : '')),
+      h('div', { class: 'who' }, h('div', { class: 'name' }, h('b', { title: nameOf(c) }, nameOf(c)), h('span', {}, out ? 'out: ' + out.reason : target !== undefined ? 'target ' + target : [game.kind === 'human' && p ? ratingOf(c, p) : '', game.you === c ? 'you' : ''].filter(Boolean).join(', '))),
         game.boardSize === 8 && h('div', { class: 'taken', 'aria-label': 'Captured pieces' }, ORDER.filter(r => taken[r]).map(r => h('span', { title: taken[r] + ' ' + r }, Array.from({ length: taken[r] }, () => piece(other, r)))), lead > 0 && h('em', { title: 'Material lead' }, '+' + lead))),
       game.clocks && h('time', { class: 'clock' }, clockText(game.clocks[c])));
   }
@@ -157,6 +161,7 @@ export function gamePage(root, id, { navigate, setTitle }) {
     else if (botError) text = 'The bot stopped: ' + botError;
     else if (g.kind === 'bots' && !botRun) text = 'Paused. ' + nameOf(g.turn) + ' (' + g.turn + ') moves next';
     else if (g.isBotTurn) text = nameOf(g.turn) + (g.kind === 'bots' || g.boardSize === 14 ? ' (' + g.turn + ')' : '') + ' is thinking';
+    else if (g.firstMoveBy && g.humanCanMove) text = 'Your move. Play it within 30 seconds or the game is cancelled';
     else text = g.humanCanMove ? (g.check ? 'You are in check' : 'Your move') : nameOf(g.turn) + ' to move';
     if (status.textContent !== text) status.textContent = text;
     status.className = 'status' + (g.status === 'finished' ? ' done' : g.humanCanMove && isLive() ? ' yours' : '') + (botError ? ' bad' : '');
@@ -165,7 +170,7 @@ export function gamePage(root, id, { navigate, setTitle }) {
   const meter = (label, value, max, note) => h('div', { class: 'meter' }, h('div', {}, h('span', {}, label), h('b', {}, String(value))), h('i', {}, h('u', { style: { width: Math.max(1, Math.min(100, value / max * 100)) + '%' } })), note && h('p', {}, note));
   function paintInfo() {
     const g = game, m = modeById(g.mode), s = g.botState, out = [], act = g.history.findLast?.(x => x.botAction)?.botAction;
-    fill(side, scene(g.mode), h('div', {}, h('h1', {}, modeName(g.mode)), h('p', {}, m?.description), h('p', { class: 'facts' }, [g.settings.timeSeconds ? Math.round(g.settings.timeSeconds / 6) / 10 + ' min + ' + g.settings.incrementSeconds + ' s' : 'No clock', 'unrated'].join(', '))));
+    fill(side, scene(g.mode), h('div', {}, h('h1', {}, modeName(g.mode)), h('p', {}, m?.description), h('p', { class: 'facts' }, [g.settings.timeSeconds ? Math.round(g.settings.timeSeconds / 6) / 10 + ' min + ' + g.settings.incrementSeconds + ' s' : 'No clock', g.rated ? 'rated' : placed() ? 'placement game ' + (g.placement + 1) + ' of 3' : 'unrated'].join(', '))));
     if (g.status === 'waiting') {
       const link = location.href.split('#')[0] + '#/join/' + g.code;
       out.push(h('div', { class: 'invite' }, h('h2', {}, 'Invite your opponent'), h('p', {}, 'Send the link, or read them the code. The game starts when they join.'), h('output', { class: 'code' }, g.code), h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', onclick: () => copyText(link, 'Invite link') }, 'Copy link'), h('button', { class: 'btn', type: 'button', onclick: () => copyText(g.code, 'Code') }, 'Copy code'), navigator.share && h('button', { class: 'btn', type: 'button', onclick: () => navigator.share({ title: 'UnrealChess: ' + modeName(g.mode), url: link }).catch(() => {}) }, 'Share'))));
@@ -201,23 +206,27 @@ export function gamePage(root, id, { navigate, setTitle }) {
     const g = game, stop = g.kind === 'bots' || g.boardSize === 14 || g.status === 'waiting';
     fill(actions,
       g.status === 'finished' && g.history.length > 0 && h('button', { class: 'btn primary', type: 'button', onclick: openReview }, 'Review game'),
-      g.status === 'finished' && h('button', { class: 'btn' + (g.history.length ? '' : ' primary'), type: 'button', onclick: again }, 'Play these rules again'),
+      g.status === 'finished' && (nextLink('btn') || h('button', { class: 'btn' + (g.history.length ? '' : ' primary'), type: 'button', onclick: again }, 'Play these rules again')),
       g.status === 'finished' && g.kind === 'human' && g.players.black && !reported && h('button', { class: 'btn', type: 'button', onclick: report }, 'Report opponent'),
-      g.status !== 'finished' && h('button', { class: 'btn', type: 'button', onclick: resign }, icon('flag'), g.status === 'waiting' ? 'Cancel invite' : stop ? 'Stop game' : 'Resign'),
+      g.status !== 'finished' && h('button', { class: 'btn', type: 'button', onclick: resign }, icon('flag'), g.status === 'waiting' ? 'Cancel invite' : stop ? 'Stop game' : early() ? 'Cancel game' : 'Resign'),
       h('div', { class: 'tools' }, tool('flip', g.boardSize === 14 ? 'Turn board' : 'Flip board', () => { board.rotate(board.turns + (g.boardSize === 14 ? 1 : 2)); render(); }), tool(isMuted() ? 'mute' : 'sound', isMuted() ? 'Turn sound on' : 'Turn sound off', () => { setMuted(!isMuted()); paintActions(); }), tool('board', 'Board colours', boardDialog)));
   }
   const tool = (name, label, onclick) => h('button', { class: 'btn', type: 'button', 'aria-label': label, title: label, onclick }, icon(name));
   // Shown once, when the game ends in front of the player. The same actions stay in the side panel.
   function gameOver() {
-    const g = game, text = resultText(g), cut = text.indexOf(' wins '), close = () => { over.hidden = true; };
+    const g = game, text = resultText(g), cut = text.indexOf(' wins '), change = g.ratingChange?.[g.you], close = () => { over.hidden = true; };
     const title = g.reason === 'cancelled' ? 'Game stopped' : !g.winner ? 'Draw' : g.you ? (g.you === g.winner ? 'You won' : 'You lost') : cap(g.winner) + ' wins';
     over.hidden = false;
     fill(over, h('div', { class: 'over-card ' + (g.winner && g.you === g.winner ? 'won' : ''), role: 'dialog', 'aria-label': title }, h('button', { class: 'btn plain x', type: 'button', 'aria-label': 'Close result', onclick: close }, icon('close')), g.winner && piece(g.winner, 'king'), h('h2', {}, title), h('p', {}, g.reason === 'cancelled' ? 'No winner.' : cut > 0 ? cap(text.slice(cut + 6)) : cap(text.replace(/^Draw: /, ''))),
-      g.history.length > 0 && h('button', { class: 'btn primary big', type: 'button', onclick: () => { close(); openReview(); } }, 'Review game'), h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', onclick: again }, 'Play again'), h('a', { class: 'btn', href: '#/modes' }, 'New mode'))));
+      change && h('p', { class: 'swing' }, h('span', {}, 'Rating '), h('b', {}, String(change.after)), h('em', { class: change.change < 0 ? 'down' : '' }, signed(change.change))),
+      placed() ? nextLink('btn primary big') : [g.history.length > 0 && h('button', { class: 'btn primary big', type: 'button', onclick: () => { close(); openReview(); } }, 'Review game'), h('div', { class: 'row' }, nextLink('btn') || h('button', { class: 'btn', type: 'button', onclick: again }, 'Play again'), !g.rated && h('a', { class: 'btn', href: '#/modes' }, 'New mode'))]));
   }
+  const early = () => game.rated && game.history.length < 2;
+  // Placement and rated games lead on to the next step, not to a rematch with the same settings.
+  const nextLink = cls => placed() ? h('a', { class: cls, href: '#/placement' }, 'Continue placement') : game.rated ? h('a', { class: cls, href: '#/online/' + game.settings.timeSeconds / 60 + '+' + game.settings.incrementSeconds }, 'Find a new opponent') : null;
   async function resign() {
     const waiting = game.status === 'waiting', stop = game.kind === 'bots' || game.boardSize === 14;
-    const ok = await confirmDialog(waiting ? 'Cancel this invite?' : stop ? 'Stop this game?' : 'Resign this game?', waiting ? 'The code will stop working.' : stop ? 'It ends without a winner.' : 'Your opponent wins.', waiting ? 'Cancel invite' : stop ? 'Stop game' : 'Resign');
+    const ok = await confirmDialog(waiting ? 'Cancel this invite?' : stop ? 'Stop this game?' : early() ? 'Cancel this game?' : 'Resign this game?', waiting ? 'The code will stop working.' : stop ? 'It ends without a winner.' : early() ? 'Your rating will not change.' : placed() ? 'It counts as a loss in your placement.' : 'Your opponent wins.', waiting ? 'Cancel invite' : stop ? 'Stop game' : early() ? 'Cancel game' : 'Resign');
     if (!ok || dead) return; clearTimeout(botTimer);
     try { accept(await api('/v1/games/' + id + '/resign', 'POST', { revision: game.revision }, { signal: life.signal })); }
     catch (e) { if (e.code === 'stale_revision') { await refresh(); toast('The game moved on. Try again.', 'error'); } else { showError(e); schedule(); } }
