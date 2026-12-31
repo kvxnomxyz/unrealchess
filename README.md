@@ -11,9 +11,11 @@ The website needs the API for sign-in and games. Without it, visitors only see t
 
 1. Push this folder to the `main` branch of `kvxnomxyz/unrealchess`.
 2. In the repository, open **Settings > Pages**, choose **Deploy from a branch**, then `main` and `/docs`.
-3. `docs/CNAME` sets the domain to `unrealchess.space`. Point that domain's DNS at GitHub Pages, then turn on **Enforce HTTPS**. To use `https://kvxnomxyz.github.io/unrealchess/` instead, delete `docs/CNAME`.
+3. The site is served at `https://kvxnomxyz.github.io/unrealchess/`. To use `unrealchess.space`, point its DNS at GitHub Pages, enter it as the custom domain on the same page, then turn on **Enforce HTTPS**.
 
 ## 2. Deploy the API
+
+The API is deployed at `https://unrealchess-api.kontomkacz.workers.dev`, and `docs/config.js` points to it. To update it, run `npx wrangler deploy` from `backend/`. The steps below are for setting it up from scratch.
 
 You need Node.js 22.13 or later and a Cloudflare account. From `backend/`:
 
@@ -23,7 +25,7 @@ npx wrangler login
 npx wrangler d1 create unrealchess
 ```
 
-Put the database ID it prints into `backend/wrangler.jsonc`, in place of the zeros. Then:
+Put the database ID it prints into `backend/wrangler.jsonc`, in place of the current one. Then:
 
 ```sh
 npx wrangler d1 migrations apply unrealchess --remote
@@ -35,9 +37,9 @@ npx wrangler secret put BINDB_FOLDER_ID
 
 The three BinDB secrets are only for profile pictures. Everything else works without them.
 
-In the Cloudflare dashboard, add the custom domain `api.unrealchess.space` to the Worker. If you use another address, change `apiBase` in `docs/config.js`. The Worker only answers websites listed in `ALLOWED_ORIGINS` in `backend/wrangler.jsonc`.
+Set `apiBase` in `docs/config.js` to the address Wrangler prints. A custom domain such as `api.unrealchess.space` is optional and needs the domain to be on Cloudflare. The Worker only answers websites listed in `ALLOWED_ORIGINS` in `backend/wrangler.jsonc`.
 
-Check `https://api.unrealchess.space/v1/health` before you announce the site.
+Check that `/v1/health` on the API answers before you announce the site.
 
 ## Run it on your computer
 

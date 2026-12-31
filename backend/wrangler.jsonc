@@ -3,7 +3,7 @@
   "main": "src/worker.mjs",
   "compatibility_date": "2026-12-30",
   "d1_databases": [
-    { "binding": "DB", "database_name": "unrealchess", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "unrealchess", "database_id": "804ba60d-8efa-455e-abe5-dacdb09fdbbe", "migrations_dir": "migrations" }
   ],
   "vars": {
     "ALLOWED_ORIGINS": "https://unrealchess.space,https://www.unrealchess.space,https://kvxnomxyz.github.io,http://localhost:5173,http://127.0.0.1:5173"

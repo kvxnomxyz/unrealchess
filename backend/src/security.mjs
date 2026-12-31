@@ -6,7 +6,17 @@ export const randomToken=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
 export async function hash(value){return hex(await crypto.subtle.digest('SHA-256',enc.encode(value)))}
 export function validUsername(value){return typeof value==='string'&&/^[a-zA-Z0-9_]{3,24}$/.test(value)}
 export function validPassword(value){return typeof value==='string'&&value.length>=12&&value.length<=128}
-export async function passwordHash(password,salt=randomToken()){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:fromHex(salt),iterations:600000},key,256);return {salt,password_hash:hex(bits)}}
+// Production Workers reject a single PBKDF2 call above 100,000 iterations (local workerd does not),
+// so the 600,000 iterations run as six chained rounds. Changing this invalidates stored passwords.
+const PBKDF2_ROUNDS=6,PBKDF2_ITERATIONS=100000;
+export async function passwordHash(password,salt=randomToken()){
+ let material=enc.encode(password);
+ for(let i=0;i<PBKDF2_ROUNDS;i++){
+  const key=await crypto.subtle.importKey('raw',material,'PBKDF2',false,['deriveBits']);
+  material=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:fromHex(salt),iterations:PBKDF2_ITERATIONS},key,256));
+ }
+ return {salt,password_hash:hex(material)};
+}
 export function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
 export function validToken(token){return typeof token==='string'&&/^[0-9a-f]{64}$/.test(token)}
 export function bearer(req){const h=req.headers.get('authorization')||'';return h.startsWith('Bearer ')?h.slice(7):null}

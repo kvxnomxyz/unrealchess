@@ -56,7 +56,7 @@ The dedicated BinDB account and private media folder were verified via upload/do
 
 ## Security model
 
-Passwords use WebCrypto PBKDF2-SHA256 with a random salt and 600,000 iterations. Sessions are random 256-bit bearer credentials stored server-side only as SHA-256 hashes, short-lived, and revocable. Browser frontends must not log them. API access is origin- and player-scoped; each move carries an optimistic revision. Production deployment requires load testing and a monitored rate limit at the Cloudflare edge; no promise of rated integrity for client-side bots.
+Passwords use WebCrypto PBKDF2-SHA256 with a random salt and 600,000 iterations (six chained rounds of 100,000, the most Workers allows per call). Sessions are random 256-bit bearer credentials stored server-side only as SHA-256 hashes, short-lived, and revocable. Browser frontends must not log them. API access is origin- and player-scoped; each move carries an optimistic revision. Production deployment requires load testing and a monitored rate limit at the Cloudflare edge; no promise of rated integrity for client-side bots.
 
 ## Dependencies and license
 
